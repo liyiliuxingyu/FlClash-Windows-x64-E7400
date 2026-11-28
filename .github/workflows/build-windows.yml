@@ -121,26 +121,9 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $notesPath = Join-Path $env:RUNNER_TEMP "release-notes.md"
-          @"
-## FlClash Windows x64 便携版（$tag）
-
-**由 GitHub Actions 自动构建**，源码含本机适配补丁（Impeller 禁用，软件渲染回退）。
-
-### 本机适配目标
-- CPU：**Intel Core 2 Duo E7400**（Wolfdale，2 核 2 线程，SSE4.1，**无 AVX/AVX2**）
-- 全部按 **x86-64 基线（SSE2）** 编译：Go 内核 GOAMD64=v1，Rust 默认 x86_64-pc-windows-msvc，MSVC 默认 /arch:SSE2
-- 本机 Intel G33/G31 无 D3D11，已禁用 Impeller，回退 Skia 软件渲染
-
-### 文件
-- $env:ZIP_NAME
-- SHA256：$env:ZIP_SHA
-
-### 使用
-解压后双击 FlClash.exe。首次启动显示免责声明；TUN / 系统代理 / Helper 服务需要管理员权限（程序未签名）。
-
-构建链：Flutter $env:FLUTTER_VERSION / Go $env:GO_VERSION / windows-2022 自带 MSVC 与 Windows SDK。
-"@ | Out-File -FilePath $notesPath -Encoding utf8
-
+          $template = [System.IO.File]::ReadAllText((Resolve-Path ".github/release-notes.md"))
+          $notes = $template.Replace("{{TAG}}", $tag).Replace("{{ZIP_NAME}}", $env:ZIP_NAME).Replace("{{SHA}}", $env:ZIP_SHA).Replace("{{FLUTTER_VERSION}}", $env:FLUTTER_VERSION).Replace("{{GO_VERSION}}", $env:GO_VERSION)
+          $notes | Out-File -FilePath $notesPath -Encoding utf8
           gh release view $tag 2>$null | Out-Null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag exists; syncing assets and notes."
@@ -153,7 +136,6 @@ jobs:
             Write-Host "Creating release $tag."
             gh release create $tag --title "FlClash Windows x64 ($tag)" --notes-file $notesPath --target $env:GITHUB_SHA
           }
-
           $assets = Get-ChildItem dist -File | Where-Object { $_.Name -like "*.zip" -or $_.Name -like "*SHA256SUMS" -or $_.Name -eq "manifest.json" }
           foreach ($a in $assets) { gh release upload $tag $a.FullName --clobber }
           Write-Host "Release published: $tag"
