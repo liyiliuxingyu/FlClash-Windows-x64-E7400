@@ -11,8 +11,8 @@
 | 系统 | Windows 10 x64（19045） |
 | 显卡 | Intel G33/G31（GMA 3100，WDDM 1.0，无 D3D11） |
 | 构建链 | Flutter 3.50.1 / Go 1.27.4（GOAMD64=v1 基线）/ Rust 1.99.0 与 1.100.1（x86_64-pc-windows-msvc）/ MSVC 14.44 / Windows SDK 10.0.26100 |
-| 产物 | `FlClash-0.9.5-windows-amd64-portable.zip` |
-| SHA256 | `c7a6eebc2b432bdb6305a3b8f6dfdd973a2c2ccf2fe83eaca6e68ae5341d9ae9` |
+| 产物 | Release 附件（CI 构建）：`FlClash-<tag>-windows-amd64-portable.zip` |
+| SHA256 | 见 Release 说明；每次 GitHub Actions 构建都会计算并写入 |
 
 ### 下载
 
@@ -26,6 +26,15 @@
    让引擎回退到软件渲染（Skia CPU 光栅化），窗口可以正常打开、可交互，但动画会偏慢。换到支持 D3D11 的机器时删掉该行即可恢复 GPU 加速。
 3. **构建前置资源**：补入了官方 CI 在构建时才下载的 CA 证书包（`cacert-2026-09-25.pem`，SHA256 `a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505`），并把 `sqlite3` 预编译 DLL 放入 Dart hooks 缓存（已校验官方 SHA256）。
 4. 本仓库删除了上游的 GitHub Actions workflow（避免导入后误触发 CI），其余工程文件保持上游结构。
+
+### 自动构建（GitHub Actions）
+
+源码里的本机适配（x86-64 基线编译、禁用 Impeller 走软件渲染、内置 CA 证书包）已随仓库提交。工作流 `.github/workflows/build-windows.yml` 会在下面两种情况自动构建并发布 Release：
+
+- 推送 `v*` 标签（例如 `git tag v0.9.5-e7400 && git push origin v0.9.5-e7400`）
+- 在 Actions 页面手动触发 `Build Windows x64 Release`，填写标签与应用环境（默认 stable）
+
+产物：`FlClash-<tag>-windows-amd64-portable.zip`（Windows x64 便携包，Flutter 3.50.1 + Go 1.27.4 + windows-2022 自带 MSVC/Windows SDK），同时上传 `SHA256SUMS` 与 `manifest.json`，Release 说明里会写入 SHA256 和 CPU 适配信息。
 
 ### 运行
 
