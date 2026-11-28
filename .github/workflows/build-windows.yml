@@ -71,11 +71,26 @@ jobs:
         run: |
           $ca = "core/Clash.Meta/component/ca/ca-certificates.crt"
           $expected = "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505"
+          function Get-NormalizedHash($path) {
+            $text = [System.IO.File]::ReadAllText($path).Replace($crlf, $lf)
+            $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+            $sha = [System.Security.Cryptography.SHA256]::Create()
+            return ([System.BitConverter]::ToString($sha.ComputeHash($bytes))).Replace("-", "").ToLower()
+          }
+          $crlf = ([string][char]13) + ([string][char]10)
+          $lf = [string][char]10
           if (-not (Test-Path $ca) -or (Get-Item $ca).Length -eq 0) {
             Invoke-WebRequest -Uri "https://curl.se/ca/cacert-2026-09-25.pem" -OutFile $ca
           }
-          $actual = (Get-FileHash $ca -Algorithm SHA256).Hash.ToLower()
+          $actual = Get-NormalizedHash $ca
+          if ($actual -ne $expected) {
+            Write-Host "CA bundle differs after line-ending normalization ($actual); refetching pinned bundle."
+            Invoke-WebRequest -Uri "https://curl.se/ca/cacert-2026-09-25.pem" -OutFile $ca
+            $actual = Get-NormalizedHash $ca
+          }
           if ($actual -ne $expected) { throw "CA bundle hash mismatch: $actual" }
+          $text = [System.IO.File]::ReadAllText($ca).Replace($crlf, $lf)
+          [System.IO.File]::WriteAllText($ca, $text, (New-Object System.Text.UTF8Encoding($false)))
           Write-Host "CA bundle OK: $actual"
 
       - name: Pre-seed sqlite3 prebuilt library
@@ -128,14 +143,15 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag exists; syncing assets and notes."
             gh release edit $tag --notes-file $notesPath
-            $existing = gh release view $tag --json assets --jq ".assets[].name"
-            foreach ($name in $existing) {
-              if ($name) { gh release delete-asset $tag $name --yes }
+            $assets = gh release view $tag --json assets | ConvertFrom-Json
+            foreach ($asset in $assets.assets) {
+              Write-Host "Deleting existing asset: $($asset.name)"
+              gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)" | Out-Null
             }
           } else {
             Write-Host "Creating release $tag."
             gh release create $tag --title "FlClash Windows x64 ($tag)" --notes-file $notesPath --target $env:GITHUB_SHA
           }
-          $assets = Get-ChildItem dist -File | Where-Object { $_.Name -like "*.zip" -or $_.Name -like "*SHA256SUMS" -or $_.Name -eq "manifest.json" }
-          foreach ($a in $assets) { gh release upload $tag $a.FullName --clobber }
+          $files = Get-ChildItem dist -File | Where-Object { $_.Name -like "*.zip" -or $_.Name -like "*SHA256SUMS" -or $_.Name -eq "manifest.json" }
+          foreach ($f in $files) { gh release upload $tag $f.FullName --clobber }
           Write-Host "Release published: $tag"
