@@ -143,10 +143,15 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag exists; syncing assets and notes."
             gh release edit $tag --notes-file $notesPath
-            $assets = gh release view $tag --json assets | ConvertFrom-Json
-            foreach ($asset in $assets.assets) {
-              Write-Host "Deleting existing asset: $($asset.name)"
-              gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($asset.id)" | Out-Null
+            $jq = '.assets[] | (.id|tostring) + " " + .name'
+            $assetRows = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$tag" --jq $jq
+            foreach ($row in $assetRows) {
+              $parts = $row.Trim() -split " ", 2
+              if ($parts.Count -eq 2 -and $parts[0] -match "^[0-9]+$") {
+                Write-Host "Deleting existing asset: $($parts[1])"
+                gh api -X DELETE "repos/$env:GITHUB_REPOSITORY/releases/assets/$($parts[0])"
+                if ($LASTEXITCODE -ne 0) { throw "failed to delete asset $($parts[1])" }
+              }
             }
           } else {
             Write-Host "Creating release $tag."
