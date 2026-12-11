@@ -70,11 +70,32 @@ jobs:
           sed -i "s/^version: .*/version: ${version}+$(date -u +%Y%m%d)/" pubspec.yaml
           grep '^version:' pubspec.yaml
 
+      - name: Toolchain diagnostics
+        shell: pwsh
+        run: |
+          rustup show
+          cargo --version
+          rustc --version
+          go version
+          go env GOPROXY GOMODCACHE GOFLAGS
+          gcc --version | Select-Object -First 1
+          & "C:\Program Files\NASM\nasm.exe" -v
+          cmake --version | Select-Object -First 1
+          Get-ChildItem Env: | Where-Object { $_.Name -match 'INCLUDE|LIB|LIBCLANG|RUST|CARGO|GO' } | Format-Table -AutoSize
+
       - name: Flutter dependencies
         run: flutter pub get
 
       - name: Build
-        run: dart tool/package.dart windows --targets zip --env stable
+        run: dart tool/package.dart windows --targets zip --env stable -v
+
+      - name: Dump hook logs on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-ChildItem -Recurse -File .dart_tool -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.log$' } | ForEach-Object { Write-Output "=== $($_.FullName) ==="; Get-Content $_.FullName -Tail 300 }
+          Get-ChildItem -Recurse -File .dart_tool -Filter '*.log' -ErrorAction SilentlyContinue | Measure-Object | Format-List
+          Get-ChildItem -Force | Format-Table Name,Length
 
       - name: List artifacts
         shell: pwsh
