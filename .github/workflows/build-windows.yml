@@ -39,12 +39,15 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: false
 
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          cache: true
+      - name: Setup Flutter from the official archive
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'flutter.zip'
+          $url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${{ env.FLUTTER_VERSION }}-stable.zip"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          & tar.exe -xf $zip -C C:\
+          "C:\flutter\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          & C:\flutter\bin\flutter.bat --version
 
       - name: Install NASM and expose LLVM
         shell: pwsh
