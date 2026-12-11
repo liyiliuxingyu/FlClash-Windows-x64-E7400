@@ -1,17 +1,32 @@
-## FlClash Windows x64 便携版（{{TAG}}）
+# FlClash ${GITHUB_REF_NAME}（Intel Core 2 Duo E7400 适配版）
 
-**由 GitHub Actions 自动构建**，源码含本机适配补丁（Impeller 禁用，软件渲染回退）。
+这个版本是为本机 CPU / 显卡专门编译的 FlClash，基于上游 [chen08209/FlClash](https://github.com/chen08209/FlClash) 的 **v0.9.6-pre.2**（Concord Rust 内核）源码。
 
-### 本机适配目标
-- CPU：**Intel Core 2 Duo E7400**（Wolfdale，2 核 2 线程，SSE4.1，**无 AVX/AVX2**）
-- 全部按 **x86-64 基线（SSE2）** 编译：Go 内核 GOAMD64=v1，Rust 默认 x86_64-pc-windows-msvc，MSVC 默认 /arch:SSE2
-- 本机 Intel G33/G31 无 D3D11，已禁用 Impeller，回退 Skia 软件渲染
+## 本机构建信息
 
-### 文件
-- {{ZIP_NAME}}
-- SHA256：{{SHA}}
+- **CPU**：Intel Core 2 Duo E7400（2 核 2 线程，2.80 GHz，SSE4.1，不支持 AVX/AVX2）
+- **显卡**：Intel G33/G31（GMA 3100，WDDM 1.0，无 D3D11）
+- **系统**：Windows 10 x64 22H2
+- **构建方式**：GitHub Actions（windows-2022，Flutter 3.50.2，Go 1.27.3，Rust 1.100.0）
+- **目标**：x86-64 基线（GOAMD64 v1 / 不使用 AVX），可在这类老 CPU 上运行
 
-### 使用
-解压后双击 FlClash.exe。首次启动显示免责声明；TUN / 系统代理 / Helper 服务需要管理员权限（程序未签名）。
+## 相对上游源码的修改
 
-构建链：Flutter {{FLUTTER_VERSION}} / Go {{GO_VERSION}} / windows-2022 自带 MSVC 与 Windows SDK。
+1. **禁用 Impeller**：`windows/runner/main.cpp` 设置 `project.set_impeller_switch(flutter::ImpellerSwitch::Disabled)`。
+   本机 G33/G31 没有 D3D11 设备，官方 Windows 包会因 `Could not create D3D11 device` 直接闪退；禁用后走软件渲染。
+2. **补全 CA 证书**：`concord/assets/ca-certificates.crt` 上游为空文件，填入 curl.se 的 `cacert-2026-09-25.pem`。
+3. **子模块内置**：`concord` 与 `plugins/prism_ui` 作为普通目录提交，CI 不需要 `git submodule`。
+4. **CI 只构建 Windows x64**，并裁剪了 `rust-toolchain.toml` 只为 Windows 安装目标与组件，缩短构建时间。
+
+## 安装 / 使用
+
+1. 下载本 Release 里的 `FlClash-*-windows-amd64-portable.zip`；
+2. 解压到任意目录（例如 `C:\apps\FlClash`），运行 `FlClash.exe`；
+3. 首次启动会显示免责声明，同意后即可使用。
+
+## 校验
+
+- `SHA256SUMS` 文件随 Release 一起提供；
+- 也可以查看 `manifest.json` 里核心文件的 SHA-256。
+
+> 仅供个人学习与网络调试使用，请遵守当地法律法规。

@@ -65,9 +65,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  // The Intel G33/G31 (WDDM 1.0) GPU here exposes no D3D11 device, so ANGLE
-  // cannot create a context; without Impeller the engine falls back to software
-  // rendering instead of failing to create the view.
+  // The Intel G33/G31 (WDDM 1.0) GPU on this machine exposes no D3D11 device,
+  // so ANGLE cannot create a context; without Impeller the engine falls back to
+  // software rendering instead of failing to create the view.
   project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
