@@ -29,8 +29,8 @@ jobs:
         shell: bash
         run: |
           cp patches/ca-certificates.crt concord/assets/ca-certificates.crt
-          printf '[toolchain]\nchannel = "1.100.0"\nprofile = "minimal"\n' > concord/rust-toolchain.toml
-          printf '[toolchain]\nchannel = "1.99.0"\nprofile = "minimal"\n' > plugins/rust_api/rust/rust-toolchain.toml
+          printf '[toolchain]\nchannel = "1.100.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > concord/rust-toolchain.toml
+          printf '[toolchain]\nchannel = "1.99.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > plugins/rust_api/rust/rust-toolchain.toml
           grep -n 'set_impeller_switch' windows/runner/main.cpp
 
       - name: Setup Go
