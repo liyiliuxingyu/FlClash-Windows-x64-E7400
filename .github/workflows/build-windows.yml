@@ -111,11 +111,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="${GITHUB_REF_NAME}"
+          files=(dist/*)
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
+            gh release upload "$tag" "${files[@]}" --clobber
           else
-            gh release create "$tag" dist/* \\
-              --title "$tag (Core 2 Duo E7400 / G33 build)" \\
-              --notes-file .github/release-notes.md \\
-              --prerelease --verify-tag
+            gh release create "$tag" "${files[@]}" --title "$tag (Core 2 Duo E7400 / G33 build)" --notes-file .github/release-notes.md --prerelease --verify-tag
           fi

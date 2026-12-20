@@ -1,4 +1,4 @@
-# FlClash ${GITHUB_REF_NAME}（Intel Core 2 Duo E7400 适配版）
+# FlClash v0.9.7-pre.2（Intel Core 2 Duo E7400 适配版）
 
 这个版本是为本机 CPU / 显卡专门编译的 FlClash，基于上游 [chen08209/FlClash](https://github.com/chen08209/FlClash) 的 **v0.9.7-pre.2**（Concord Rust 内核）源码。
 
