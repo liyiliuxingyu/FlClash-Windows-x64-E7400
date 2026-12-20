@@ -62,7 +62,12 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
         ref.read(setupActionProvider.notifier).syncSuspend();
       }
     });
-    if (system.isMacOS && !safeModeBuild) {
+    ref.listenManual(ignoredInboundsProvider, (_, next) {
+      if (next != null) {
+        _showIgnoredInbounds(next);
+      }
+    });
+    if (system.isMacOS && !developerBuild) {
       unawaited(restoreLegacySystemDns());
     }
   }
@@ -71,6 +76,23 @@ class _AppStateManagerState extends ConsumerState<AppStateManager>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _showIgnoredInbounds(IgnoredInboundsNotice notice) {
+    dialogs.showBanner(
+      currentAppLocalizations.ignoredInbounds(notice.count),
+      level: BannerLevel.warning,
+      onTap: () => _editProfile(notice.profileId),
+    );
+  }
+
+  void _editProfile(int profileId) {
+    final context = rootNavigatorKey.currentContext;
+    final profile = ref.read(profilesProvider).getProfile(profileId);
+    if (context == null || profile == null) {
+      return;
+    }
+    unawaited(navigationPort?.editProfile(context, profile));
   }
 
   void _updateVisible(AppLifecycleState? state) {
@@ -116,9 +138,9 @@ class AppEnvManager extends ConsumerWidget {
 
   const AppEnvManager({super.key, required this.child});
 
-  String? _bannerMessage({required bool safeMode}) {
-    if (safeMode) {
-      return 'SAFE MODE';
+  String? _bannerMessage({required bool developerBuild}) {
+    if (developerBuild) {
+      return 'DEVELOPER';
     }
     if (!globalState.isPre) {
       return null;
@@ -128,7 +150,9 @@ class AppEnvManager extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final message = _bannerMessage(safeMode: ref.watch(safeModeProvider));
+    final message = _bannerMessage(
+      developerBuild: ref.watch(isDeveloperBuildProvider),
+    );
     if (message == null) {
       return child;
     }

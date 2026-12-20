@@ -132,6 +132,21 @@ void main() {
       await second;
     });
 
+    test('keeps an unclassified disconnect as a transport error', () async {
+      await connect();
+      final hello = client.ready();
+      await settle();
+      channel.disconnect(error: StateError('pipe closed'));
+      await expectLater(
+        hello,
+        throwsA(
+          isA<CoreMethodException>()
+              .having((e) => e.code, 'code', 'transport_error')
+              .having((e) => e.details, 'details', 'Bad state: pipe closed'),
+        ),
+      );
+    });
+
     test('reports a Core that never connects as unavailable', () async {
       final slow = CoreClient(channel, connectTimeout: Duration.zero);
       await expectLater(
@@ -930,6 +945,78 @@ void main() {
       },
     );
 
+    group('encoded', () {
+      Future<(List<WatchFrame<EncodedSnapshot, int>>, List<Object>, int)>
+      listen() async {
+        await connect();
+        final frames = <WatchFrame<EncodedSnapshot, int>>[];
+        final errors = <Object>[];
+        final subscription = client
+            .watchEncoded<int>(
+              'traffic.watch',
+              decodeEvent: (event) => event['n'] as int,
+            )
+            .listen(frames.add, onError: errors.add);
+        addTearDown(subscription.cancel);
+        await settle();
+        channel.answerHello();
+        await settle();
+        final id = channel.lastCall('traffic.watch')['id'] as int;
+        return (frames, errors, id);
+      }
+
+      for (final (size, text) in [
+        ('small', 'x'),
+        ('large', 'x' * coreOffloadBytes),
+      ]) {
+        test('takes the sub off a $size answer and leaves the snapshot to '
+            'its reader', () async {
+          final (frames, _, id) = await listen();
+
+          channel.answer(id, {
+            'sub': 7,
+            'snapshot': {'text': text},
+          });
+          await settle();
+          channel.event(7, [
+            {'n': 1},
+          ]);
+
+          expect(channel.lastCall(r'$/credit')['params'], {'sub': 7, 'n': 4});
+          expect(frames.first.snapshot!.decode(), {'text': text});
+          expect(frames.last.events, [1]);
+        });
+      }
+
+      test('reports the error the Core answers with', () async {
+        final (frames, errors, id) = await listen();
+
+        channel.fail(id, {
+          'code': -32000,
+          'message': 'no',
+          'data': {'kind': 'unsupported'},
+        });
+        await settle();
+
+        expect((errors.single as CoreMethodException).code, 'unsupported');
+        expect(frames, isEmpty);
+      });
+
+      test('fails on an answer with no snapshot after its sub', () async {
+        final (frames, errors, id) = await listen();
+
+        channel.answer(id, {'sub': 7});
+        await settle();
+
+        expect((errors.single as CoreMethodException).code, 'invalid_response');
+        expect(frames, isEmpty);
+        expect(client.watchCount, 0);
+        expect(channel.calls(r'$/cancel').map((call) => call['params']), [
+          {'id': id},
+        ]);
+      });
+    });
+
     test('opens again after a resync and says so', () async {
       final (stream, _) = await open();
       final frames = <WatchFrame<JsonMap, int>>[];
@@ -1000,6 +1087,29 @@ void main() {
         expect(client.watchCount, 0);
       },
     );
+
+    for (final (size, snapshot) in [
+      ('small', 'x'),
+      ('large', 'x' * coreOffloadBytes),
+    ]) {
+      test('cancels in the Core an open whose $size answer it cannot '
+          'read', () async {
+        final (stream, _) = await open();
+        final failed = Completer<Object>();
+        stream.listen((_) {}, onError: failed.complete);
+
+        final id = await answerOpen(snapshot: snapshot);
+
+        expect(
+          (await failed.future as CoreMethodException).code,
+          'invalid_response',
+        );
+        expect(channel.calls(r'$/cancel').map((call) => call['params']), [
+          {'id': id},
+        ]);
+        expect(client.watchCount, 0);
+      });
+    }
 
     test('reports a failed open as an error', () async {
       final (stream, _) = await open();
@@ -1272,6 +1382,47 @@ void main() {
       });
       expect(await result, 42);
       expect(channel.lastCall(r'$/cancel')['params'], {'id': id});
+    });
+
+    test('fails unsent, as a call for that connection does, when the '
+        'connection it said hello to is replaced', () async {
+      await connect();
+      channel.sentListener = (message) {
+        switch (message['method']) {
+          case 'core.hello':
+            channel.answerHello();
+            if (channel.calls('core.hello').length == 1) {
+              channel.replaceSilently();
+            }
+          case 'proxy.watch':
+            channel.answer(message['id'], {'sub': 3, 'snapshot': 42});
+          case 'config.patch':
+            channel.answer(message['id'], null);
+        }
+      };
+      final superseded = throwsA(
+        isA<CoreMethodException>().having(
+          (error) => error.code,
+          'code',
+          'session_superseded',
+        ),
+      );
+
+      await expectLater(
+        client.snapshot<Object?>('proxy.watch', decode: (s) => s),
+        superseded,
+      );
+      expect(channel.calls('core.hello'), hasLength(1));
+      await expectLater(
+        client.call<Object?>(
+          'config.patch',
+          decode: (result) => result,
+          generation: 1,
+        ),
+        superseded,
+      );
+      expect(channel.calls('proxy.watch'), isEmpty);
+      expect(channel.calls('config.patch'), isEmpty);
     });
   });
 

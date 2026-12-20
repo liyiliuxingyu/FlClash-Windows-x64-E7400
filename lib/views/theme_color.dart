@@ -21,25 +21,14 @@ final themeLiquidGlassProvider = themeSettingProvider.select(
   (state) => state.liquidGlass != LiquidGlassMode.none,
 );
 
-class ThemeResetButton extends StatelessWidget {
-  const ThemeResetButton({super.key, required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return TonalButtonTheme(
-      size: TonalButtonSize.section,
-      child: ElasticPress(
-        child: IconButton(
-          tooltip: context.appLocalizations.reset,
-          onPressed: onPressed,
-          icon: const GlyphIcon(AppGlyphs.reset),
-        ),
-      ),
-    );
-  }
-}
+IconButtonData themeResetAction(
+  BuildContext context, {
+  required VoidCallback onPressed,
+}) => IconButtonData(
+  glyph: AppGlyphs.reset,
+  tooltip: context.appLocalizations.reset,
+  onPressed: onPressed,
+);
 
 class ThemePrimaryColorItem extends ConsumerWidget {
   const ThemePrimaryColorItem({super.key});
@@ -189,7 +178,10 @@ class ThemePrimaryColorItem extends ConsumerWidget {
           ),
           actions: [
             if (!themeColors.isDefault)
-              ThemeResetButton(onPressed: () => _handleReset(context, ref)),
+              themeResetAction(
+                context,
+                onPressed: () => _handleReset(context, ref),
+              ),
           ],
         ),
         Padding(
@@ -241,8 +233,7 @@ class _ColorSwatches extends ConsumerWidget {
 
   static const double _minGap = 6;
 
-  // Lines the dots, not their selection rings, up with the rows' text.
-  static const double _inset = 16 - (_ColorSwatch.size - _ColorSwatch.dot) / 2;
+  static const double _ring = (_ColorSwatch.size - _ColorSwatch.dot) / 2;
 
   final List<int?> colors;
   final int? selected;
@@ -260,7 +251,8 @@ class _ColorSwatches extends ConsumerWidget {
         .watch(dynamicColorProvider)
         .seedOf(Theme.of(context).brightness);
     return Container(
-      padding: const EdgeInsets.all(_inset),
+      // Lines the dots, not their selection rings, up with the rows' text.
+      padding: EdgeInsets.all(context.listInsets.leading - _ring),
       decoration: ShapeDecoration(
         color: level.colorOf(colorScheme),
         shape: AppShape.xl,

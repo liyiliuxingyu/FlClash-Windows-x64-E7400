@@ -2,10 +2,10 @@ package com.follow.clash
 
 import android.net.VpnService
 import com.follow.clash.common.GlobalState
-import com.follow.clash.models.SharedState
+import com.follow.clash.models.StoredState
 import com.follow.clash.plugins.AppPlugin
 import com.follow.clash.plugins.ServicePlugin
-import com.follow.clash.plugins.TilePlugin
+import com.follow.clash.plugins.ServiceChannel
 import com.follow.clash.service.ServiceConfig
 import com.follow.clash.service.models.NotificationParams
 import io.flutter.embedding.engine.FlutterEngine
@@ -21,6 +21,7 @@ internal interface ServiceStateHost {
     val runner: ServiceRunner
     val homeDirPath: String
     val sdkInt: Int
+    val spool: UsageSpool
 
     fun log(message: String)
 
@@ -30,21 +31,19 @@ internal interface ServiceStateHost {
 
     fun updateMitm(enabled: Boolean)
 
-    fun loadSharedState(): SharedState
+    fun loadStoredState(): StoredState
 
     fun isVpnPermissionGranted(): Boolean
 
-    fun tile(): TileGateway?
+    fun channel(): ServiceChannel?
 
     fun app(): AppGateway?
 
-    fun notifyStopped(failure: StartFailure?, stillCurrent: () -> Boolean)
+    fun notifyStopped(stillCurrent: () -> Boolean)
 
-    suspend fun quickSetup(initParams: String, setupParams: String): Result<String>
-}
+    fun platformSecrets(): PlatformSecrets
 
-internal fun interface TileGateway {
-    fun handleStart()
+    suspend fun quickSetup(initParams: String, replay: String): Result<Unit>
 }
 
 internal interface AppGateway {
@@ -59,16 +58,30 @@ internal interface AppGateway {
 internal class VpnConsentRequest(private val answer: (Boolean) -> Unit) {
     private val settled = AtomicBoolean()
 
+    @Volatile
+    private var onOver: () -> Unit = {}
+
     val isLive: Boolean
         get() = !settled.get()
 
+    /** [action] runs when the request ends, on the ending thread, and may run twice. */
+    fun whenOver(action: () -> Unit) {
+        onOver = action
+        if (!isLive) action()
+    }
+
     fun settle(granted: Boolean) {
-        if (withdraw()) answer(granted)
+        if (withdraw()) conclude(granted)
     }
 
     fun withdraw(): Boolean = settled.compareAndSet(false, true)
 
-    fun refuse() = answer(false)
+    fun refuse() = conclude(false)
+
+    private fun conclude(granted: Boolean) {
+        onOver()
+        answer(granted)
+    }
 }
 
 internal object AndroidServiceStateHost : ServiceStateHost {
@@ -83,6 +96,9 @@ internal object AndroidServiceStateHost : ServiceStateHost {
     override val scope: CoroutineScope
         get() = GlobalState
 
+    override val spool: UsageSpool
+        get() = UsageCollector.spool
+
     override val runner: ServiceRunner
         get() = ServiceController.runner
 
@@ -93,13 +109,16 @@ internal object AndroidServiceStateHost : ServiceStateHost {
         get() = android.os.Build.VERSION.SDK_INT
 
     fun attachFlutterEngine(engine: FlutterEngine) {
-        attachment = FlutterAttachment(engine, engine.plugin<ServicePlugin>())
+        if (attachment?.engine === engine) return
+        switchTo(FlutterAttachment(engine, engine.plugin<ServicePlugin>()))
     }
 
     fun detachFlutterEngine(engine: FlutterEngine) {
-        if (attachment?.engine === engine) {
-            attachment = null
-        }
+        if (attachment?.engine === engine) switchTo(null)
+    }
+
+    private fun switchTo(next: FlutterAttachment?) {
+        ServiceState.machine.changeAttachment { attachment = next }?.detach()
     }
 
     override fun log(message: String) = GlobalState.log(message)
@@ -111,14 +130,12 @@ internal object AndroidServiceStateHost : ServiceStateHost {
 
     override fun updateMitm(enabled: Boolean) = ServiceConfig.updateMitm(enabled)
 
-    override fun loadSharedState(): SharedState = GlobalState.application.sharedState
+    override fun loadStoredState(): StoredState = GlobalState.application.storedState
 
     override fun isVpnPermissionGranted(): Boolean =
         VpnService.prepare(GlobalState.application) == null
 
-    override fun tile(): TileGateway? = attachment?.engine?.plugin<TilePlugin>()?.let { plugin ->
-        TileGateway(plugin::handleStart)
-    }
+    override fun channel() = attachment?.servicePlugin?.serviceChannel
 
     override fun app(): AppGateway? = attachment?.engine?.plugin<AppPlugin>()?.let { plugin ->
         object : AppGateway {
@@ -132,10 +149,12 @@ internal object AndroidServiceStateHost : ServiceStateHost {
         }
     }
 
-    override fun notifyStopped(failure: StartFailure?, stillCurrent: () -> Boolean) {
-        attachment?.servicePlugin?.notifyStopped(failure, stillCurrent)
+    override fun notifyStopped(stillCurrent: () -> Boolean) {
+        channel()?.notifyStopped(stillCurrent)
     }
 
-    override suspend fun quickSetup(initParams: String, setupParams: String): Result<String> =
-        ServiceController.quickSetup(initParams, setupParams)
+    override fun platformSecrets(): PlatformSecrets = GlobalState.application.platformSecrets
+
+    override suspend fun quickSetup(initParams: String, replay: String): Result<Unit> =
+        ServiceController.quickSetup(initParams, replay)
 }

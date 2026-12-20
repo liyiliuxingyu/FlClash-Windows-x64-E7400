@@ -19,20 +19,6 @@ reads takes no path.
 `configPatchOf(PatchClashConfig, ...)` to the Core's `config.patch`. It writes the fields into the
 running config and calls the runtime setter for each one, or rebinds the inbounds. Nothing is re-parsed.
 
-The update path carries these fields:
-
-- From `PatchClashConfig`: `mode`, `log-level`, `mixed-port`, `allow-lan`, `find-process-mode`, `external-controller`,
-  `secret`, `geo-auto-update`, `geo-update-interval`, `geox-url`, and the `tun` keys of `Tun.coreJson`: `enable`,
-  `device`, `stack`, and `auto-route`, always on.
-- From `PatchClashConfig`, only while picked in `generalOverrideKeys`: `ipv6`, `tcp-concurrent` and `unified-delay`.
-  Unpicked, they go as null and the Core leaves the profile's value running.
-- `AppSettingProps.trafficStatistics`, which sends `find-process-mode` as `always` while on and leaves the saved
-  mode as picked.
-- `NetworkProps.authentication`, and `coreOptionsProvider`'s `CoreOptions`, sent as `options`:
-  `PatchClashConfig.testUrl`, `AppSettingProps.checkCertificate` as `skip-cert-verify`, and `Mitm.capture` as
-  `mitm-capture`, which `setupOnly` resets and `coreJson` leaves out of the `mitm` section.
-  `SetupParams.options` carries the same object, so a Core holds them from its first config.
-
 On desktop, the Core rebuilds the TUN from the patched `tun`. Enabling TUN may need authorization first. When
 `requestAdmin` gets it newly granted, `updateConfig` restarts the Core instead of patching it. On Android,
 the Core skips TUN, so a `tun` update reaches the VPN only through a restart.
@@ -44,33 +30,29 @@ To move a setting onto this path:
 2. Reset it in `PatchClashConfig.setupOnly`. If you skip this, every change also reloads the profile. The
    `PatchClashConfig.setupOnly` test in `test/models/config_test.dart` fails until its fixture changes the field and
    `setupOnly` resets it.
-3. Keep writing it in `_makeRealProfileTask`, so a full apply hands the Core the same value. A general override is
-   written there through `generalOverrideJson` and sent by `configPatchOf` only while picked, so both paths leave an
-   unpicked one to the profile. `external-controller` and `secret` are the exception: a hosted Core takes them,
-   with the host credential, only from its host and warns about any it finds in a config, so the task writes them
-   empty. Every apply carries them as `config.apply`'s `host` (`hostSettingsOf`), `SharedState` keeps the same
-   object so a native start on Android applies them too, and a resume that applies nothing patches them in.
+3. Keep writing it in `recipePatchOf` (`lib/common/recipe.dart`), so a full apply hands the Core the same value. A
+   general override is written there through `generalOverrideJson` and sent by `configPatchOf` only while picked, so
+   both paths leave an unpicked one to the profile. `external-controller` and `secret` are the exception: a hosted
+   Core takes them, with the host credential, only from its host and warns about any it finds in a config, so the
+   patch leaves them out. Every apply carries them as `config.apply`'s `host` (`HostSettings`), `SharedState` keeps
+   the same object so a native start on Android applies them too, and a resume that applies nothing patches them in.
 
 Prefer update whenever the Core has a setter for the setting, because an apply reloads the whole config.
 
 ## Apply
 
 `CoreManager` answers each change of `setupPatchProvider` with `applyProfileDebounce(silence: true)`. That call
-rebuilds the profile YAML and hands it to the Core's `config.apply` through `setupConfig`. The provider holds four values:
+rebuilds the profile's recipe and hands it to the Core's `config.apply` through `setupConfig`.
 
-- `PatchClashConfig.setupOnly`: the config with every field that update carries reset to its default.
-- `NetworkProps.appendSystemDns`.
-- `Config.tailscale`. The task writes it as the whole `mesh` section, or removes the section while it is off, whatever
-  the profile says, so only the app joins a network. A backup carries no auth key.
-- `NetworkProps.bypassPrivateRoute` on desktop, where the task adds the private ranges to the TUN's final
-  `route-exclude-address`.
+`ConfigInputs` is everything the profile build takes from the settings: the build gets it as its argument,
+`inputsApplied` compares it, and `setupPatchProvider` is it with what update carries reset, `authentication`
+included. A new `PatchClashConfig` field written by `recipePatchOf` lands here without further work; a value the
+profile build takes from another settings object is added to `ConfigInputs`.
 
-A change to anything else in `PatchClashConfig` therefore reaches it. Today that is the DNS, TUN and general overrides
-(`dns`, `dnsOverrideKeys`, `tunOverride`, `tunOverrideKeys`, `generalOverrideKeys`), `hosts`, the
-extra inbound ports (`port`, `socks-port`, `redir-port`, `tproxy-port`), the dialer options (`keep-alive-*`,
-`disable-keep-alive`, `interface-name`, its mode, `routing-mark`), `global-ua` and `mitm` but its `capture`, which the
-task writes over the profile's own section. A new `PatchClashConfig` field written by `_makeRealProfileTask` lands here without further
-work. A value the profile build reads from another settings object has to be added to `setupPatchProvider`.
+The patch writes `Config.tailscale` as the whole `mesh` section, or removes the section while it is off, whatever the
+profile says, so only the app joins a network. A backup carries no auth key. Its inbound ports are not in the profile:
+`config.apply` carries them as `tailscaleInbound`, and `canSkipApply` compares them so that a change of them alone is
+sent.
 
 `applyProfileDebounce` waits for the changes to stop for at least 2 s, and no less than the last push to the Core
 took, up to 10 s. The floor takes in a few switches flipped in a row and keeps a change made just before leaving a page
@@ -85,8 +67,8 @@ A page waits for its own close to apply only behind a save or an apply-now butto
 (`EditViewState`: Hosts, bypass domains, route addresses, DNS lists and policies, sniff ports) hand their entries back
 through their save button alone, and leaving with unsaved entries asks first.
 
-An apply without `force` sends nothing when the md5 of the generated YAML has not changed. A value that only
-`SetupParams` carries never changes the YAML, so this path does not deliver it; `CoreOptions` reach a running Core
+An apply without `force` sends nothing when the md5 of the generated YAML has not changed. A value the apply
+carries beside the profile never changes the YAML, so this path does not deliver it; `CoreOptions` reach a running Core
 through the update path instead.
 
 Profile content does not go through `setupPatchProvider`. `setupStateProvider` reads rules, groups and scripts from the
@@ -100,42 +82,28 @@ database once instead of watching them. Content is applied explicitly by whateve
   one content `CoreManager` watches, small enough to keep watched, so no writer has to remember the apply: any change
   to them calls `applyIfGlobalRulesUsed`, since only a profile with the standard extension takes them in.
 - A profile switch runs `fullSetup`.
-- A start applies again with `force` unless the last apply saw the same inputs (`inputsApplied`), the `CoreOptions`
-  in `SetupParams` included.
+- A start applies again with `force` unless the last apply saw the same inputs (`inputsApplied`), its `CoreOptions`
+  included.
 
 ## Restart
 
 `VpnService.handleStart` builds the tunnel once from `VpnOptions` and never reads them again.
 `ServiceController.start` uses `enable` to choose between `VpnService` and `ProxyService`.
 
-`vpnOptionsProvider` derives the options the service would start with now. `runningVpnOptionsProvider` records what
-the last listener start handed it. The route list is subtracted in an isolate by `vpnRouteAddressProvider`, which
-reruns only when the route lists or `bypassPrivateRoute` change, so `vpnOptionsProvider` is async: a start awaits it
-before recording, the Android Core awaits it before its first `syncState`, and the shared state keeps the last options
-while new routes compute rather than handing the service an empty list. `SetupAction` owns every start and stop: it
-sets the record on a start and clears it on a stop, on-demand SSID suspension included.
+`vpnOptionsProvider` derives the options the service would start with now. The last service observation in
+`androidServiceViewProvider` pairs the held run's ID with its actual options.
+`vpnRouteAddressProvider` subtracts the route list in an isolate when the lists or `bypassPrivateRoute` change.
+A start awaits the options before sync. The shared state keeps the previous options during computation.
+Only a service observation changes the displayed running options and run clock.
 
-`VpnManager` shows the notifier whenever a change leaves `VpnOptions.effective` different from the recorded options.
-Repeated changes refresh the same notifier instead of stacking new ones. Changing a setting back to the running value
-asks for nothing. The tap runs `SetupAction.restartVpn`, only while a run is up: one `restart` command, which the
-service carries out as a stop and a start under a single request. The run time and traffic counters start over when
-that command goes out.
+`VpnManager` compares effective options on a settled, connected run. The banner rechecks the difference and run
+on tap. The tap fixes the effective options, run and Core session. Direct delivery and preload check the same
+target against both the synced and current options. A stale tap leaves preload to finish its own request.
+The host checks the controller and RunId before replacing the native request. A new run gets its own start time.
+A current successful restart receipt resets traffic unless a terminal report already did so.
 
-| `VpnOptions` field     | Taken from                                                    | The service reads it                   |
-|------------------------|---------------------------------------------------------------|----------------------------------------|
-| `enable`               | `VpnProps.enable`, off in safe mode                           | always                                 |
-| `ipv6`, `dnsHijacking` | `VpnProps`                                                    | with the VPN                           |
-| `allowBypass`          | `VpnProps`                                                    | with the VPN                           |
-| `accessControlProps`   | `VpnProps.accessControlProps`                                 | `enable`, `mode` and that mode's list  |
-| `systemProxy`          | `VpnProps.systemProxy`, off under local auth or safe mode     | with the VPN                           |
-| `port`                 | `PatchClashConfig.mixedPort`                                  | with `systemProxy`                     |
-| `bypassDomain`         | `NetworkProps.bypassDomain`                                   | with `systemProxy`                     |
-| `routeAddress`         | `Tun.routeAddress` and `bypassPrivateRoute`                   | with the VPN                           |
-| `mtu`                  | `Tun`                                                         | with the VPN                           |
-| `congestionController` | `Tun`                                                         | with the VPN                           |
-
-The service never reads the access list's sort and filter fields. `effective` resets them, along with every field
-the table does not mark as read, so changing them does not ask for a restart.
+`VpnOptions.effective` resets every field the service does not read under the options it holds, such as the access
+list's sort and filter, so changing one does not ask for a restart.
 
 To add a VPN option:
 
@@ -143,9 +111,9 @@ To add a VPN option:
 2. If the service reads it only under a condition, put that condition in `VpnOptions.effective`, which mirrors
    `ServiceController.start` and `VpnService.handleStart`.
 
-The notifier stays off while nothing runs, during on-demand suspension, in safe mode, and on desktop, where
-`VpnManager` is not mounted. When Flutter reattaches to a service that is already running, it records the current
-options, because the service does not report the options it was started with.
+The notice stays off while nothing runs, during on-demand suspension, in a Developer build, and on desktop, where
+`VpnManager` is not mounted. An unknown observation retains the last run for display but disables restart until
+the service reports its state again.
 
 ## One Setting, Several Paths
 

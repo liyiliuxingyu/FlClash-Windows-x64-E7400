@@ -34,7 +34,7 @@ class _StartPress extends ConsumerStatefulWidget {
 
   final bool running;
   final bool suspended;
-  final Widget Function(double overlay, bool focused) builder;
+  final Widget Function(double overlay, BorderSide? ring) builder;
 
   @override
   ConsumerState<_StartPress> createState() => _StartPressState();
@@ -53,9 +53,16 @@ class _StartPressState extends ConsumerState<_StartPress> {
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
+    final colorScheme = context.colorScheme;
+    final ring = _focused
+        ? focusRingSide(colorScheme, fill: colorScheme.primary, standsOff: true)
+        : null;
+    final requested =
+        ref.watch(androidServiceViewProvider.select((s) => s.last?.wanted)) ??
+        widget.running;
     final tooltip = widget.suspended
         ? appLocalizations.suspended
-        : widget.running
+        : requested
         ? appLocalizations.stop
         : appLocalizations.start;
     return Tooltip(
@@ -72,7 +79,7 @@ class _StartPressState extends ConsumerState<_StartPress> {
             child: TweenAnimationBuilder<double>(
               tween: Tween(end: _overlay),
               duration: context.motionDuration(_stateDuration),
-              builder: (_, overlay, _) => widget.builder(overlay, _focused),
+              builder: (_, overlay, _) => widget.builder(overlay, ring),
             ),
           ),
         ),
@@ -159,14 +166,14 @@ class _OutboundStartToggleState extends State<OutboundStartToggle>
     return _StartPress(
       running: widget.running,
       suspended: widget.suspended,
-      builder: (overlay, focused) => AnimatedBuilder(
+      builder: (overlay, ring) => AnimatedBuilder(
         animation: _progress,
         builder: (_, child) => CustomPaint(
           painter: _MorphPainter(
             progress: _progress.value,
             color: Color.alphaBlend(ink.withValues(alpha: overlay), fill),
             shadow: colorScheme.primary.withValues(alpha: 0.3),
-            ring: focused ? focusRingSide(colorScheme, standsOff: true) : null,
+            ring: ring,
           ),
           child: child,
         ),
@@ -259,6 +266,8 @@ class BloomStartToggle extends StatefulWidget {
 
   static const overhang = (_BloomPainter.cookieSize - 1) / 2;
 
+  static const closedShare = 0.92;
+
   final double size;
   final bool running;
   final bool suspended;
@@ -313,7 +322,7 @@ class _BloomStartToggleState extends State<BloomStartToggle>
     return _StartPress(
       running: widget.running,
       suspended: widget.suspended,
-      builder: (overlay, focused) => AnimatedBuilder(
+      builder: (overlay, ring) => AnimatedBuilder(
         animation: _controller,
         builder: (_, _) {
           final time = _controller.value;
@@ -324,9 +333,7 @@ class _BloomStartToggleState extends State<BloomStartToggle>
               disc: disc,
               color: Color.alphaBlend(ink.withValues(alpha: overlay), primary),
               discColor: card,
-              ring: focused
-                  ? focusRingSide(colorScheme, standsOff: true)
-                  : null,
+              ring: ring,
             ),
             child: SizedBox.square(
               dimension: size,
@@ -362,8 +369,6 @@ class _BloomPainter extends CustomPainter {
   static const cookieSize = 1.1;
   static const _discSize = 0.66;
 
-  static const _closedSize = 0.92;
-
   static const _discShadow = Color(0x29000000);
   static const _discShadowOffset = Offset(0, 2);
   static const _discShadowSigma = 3.0;
@@ -378,7 +383,9 @@ class _BloomPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = size.center(Offset.zero);
     final path = _morphPath(cookie);
-    final extent = size.width * lerpDouble(_closedSize, cookieSize, cookie)!;
+    final extent =
+        size.width *
+        lerpDouble(BloomStartToggle.closedShare, cookieSize, cookie)!;
     canvas
       ..save()
       ..translate(center.dx, center.dy)

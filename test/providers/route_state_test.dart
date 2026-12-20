@@ -52,15 +52,13 @@ RouteStamp _stamp({
   routeVersion: routeVersion,
   hostEpoch: hostEpoch,
   proxied: proxied,
-  hits: const [RouteHit(host: 'example.com:443', exit: 'HK-01')],
 );
 
 void main() {
   group('isFresh', () {
-    test('holds under the route version it was made or checked at', () {
+    test('holds under the route version it was made at', () {
       expect(_state.isFresh(_stamp()), isTrue);
       expect(_state.isFresh(_stamp(routeVersion: 4)), isFalse);
-      expect(_state.isFresh(_stamp(routeVersion: 4).verifiedAt(5)), isTrue);
     });
 
     test('a newer route version is no move', () {
@@ -117,11 +115,11 @@ void main() {
       CoreStatus status = CoreStatus.connected,
       bool running = true,
       bool watched = true,
-      bool safeMode = false,
+      bool developerBuild = false,
     }) {
       final container = ProviderContainer(
         overrides: [
-          safeModeProvider.overrideWithValue(safeMode),
+          isDeveloperBuildProvider.overrideWithValue(developerBuild),
           initProvider.overrideWithBuild((_, _) => init),
           coreStatusProvider.overrideWithBuild((_, _) => status),
           runTimeProvider.overrideWithBuild((_, _) => running ? 1 : null),
@@ -165,24 +163,31 @@ void main() {
       expect(stateOf(container).proxied, isFalse);
     });
 
-    test('in safe mode proxied follows the run the app shows', () async {
-      final container = build(running: false, safeMode: true);
-      expect(stateOf(container).proxied, isFalse);
+    test(
+      'in a Developer build proxied follows the run the app shows',
+      () async {
+        final container = build(running: false, developerBuild: true);
+        expect(stateOf(container).proxied, isFalse);
 
-      container.read(runTimeProvider.notifier).value = 1;
-      await pumpEventQueue();
-      expect(stateOf(container).proxied, isTrue);
+        container.read(runTimeProvider.notifier).value = 1;
+        await pumpEventQueue();
+        expect(stateOf(container).proxied, isTrue);
 
-      trackerOf(
-        container,
-      ).applySnapshot(const RouteSnapshot(coreEpoch: 3, routeVersion: 1));
-      expect(stateOf(container).proxied, isTrue);
-    });
+        trackerOf(
+          container,
+        ).applySnapshot(const RouteSnapshot(coreEpoch: 3, routeVersion: 1));
+        expect(stateOf(container).proxied, isTrue);
+      },
+    );
 
     testWidgets(
       'a widget reading a run state the unwatched tracker missed mounts cleanly',
       (tester) async {
-        final container = build(running: false, watched: false, safeMode: true);
+        final container = build(
+          running: false,
+          watched: false,
+          developerBuild: true,
+        );
         trackerOf(container);
         await tester.pumpWidget(
           UncontrolledProviderScope(

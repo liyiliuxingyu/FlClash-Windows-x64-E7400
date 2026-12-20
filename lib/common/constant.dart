@@ -4,10 +4,12 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:collection/collection.dart';
-import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:flutter/widgets.dart';
+
+import 'layout.dart';
+import 'system.dart';
 
 /// Subscription servers match it in the User-Agent and the Helper accepts a
 /// Core socket only under a directory of this name.
@@ -38,9 +40,7 @@ final helperProtocolVersion = Platform.isWindows ? '10' : '7';
 const maxTextScale = 1.4;
 const minTextScale = 0.8;
 
-const watchExecution = false;
-
-const safeModeBuild = bool.fromEnvironment('SAFE_MODE');
+const developerBuild = bool.fromEnvironment('DEVELOPER');
 
 const disclaimerVersion = 1;
 
@@ -87,17 +87,13 @@ const delayTimedOutValue = -1;
 
 const probeTimeoutDuration = Duration(seconds: 10);
 
-/// The window a checked move opens, whose later moves are checked together
-/// when it ends. Outlasts the Core's one-second pick poll, so groups
-/// re-picking on neighbouring polls cost one route check more.
-const probeSettleDuration = Duration(milliseconds: 1500);
-
 /// Spans a config load, whose providers, rule sets and url-test picks land
-/// over a few seconds, so an exit moving with each costs one probe more.
+/// over a few seconds, so a route moving with each costs one probe more.
 const probeThrottleDuration = Duration(seconds: 5);
 
-/// Covers a burst of resets: a network switch reports more than once, and a
-/// launch applies the config and starts the listeners back to back.
+/// Covers a burst of route changes: a network switch reports more than once,
+/// a launch applies the config and starts the listeners back to back, and
+/// groups re-pick one after another.
 const probeMoveSettleDuration = Duration(milliseconds: 300);
 
 /// How long after a failure that came back early a watched probe target is
@@ -128,6 +124,11 @@ final double kHeaderHeight = getWindowHeaderHeight(
   isMacOS: system.isMacOS,
 );
 const profilesDirectoryName = 'profiles';
+
+/// Under [profilesDirectoryName]: the source FlClash writes for a profile that
+/// has no file of its own, named by the profile's id or [emptySourceName].
+const profileSourcesDirectoryName = 'sources';
+const emptySourceName = 'empty';
 const coreTempDirectoryName = 'temp';
 const providersDirectoryName = 'providers';
 const proxiesProviderDirectoryName = 'proxies';
@@ -143,7 +144,7 @@ const clashConfigKey = 'clash_config';
 const configKey = 'config';
 const systemDnsRecordKey = 'system_dns_record';
 const bootRecordKey = 'boot_record';
-const appliedConfigMd5Key = 'applied_config_md5';
+const sharedStateKey = 'sharedState';
 const hostCredentialKey = 'host_credential';
 const repository = 'concord-net/FlClash';
 const maxMobileWidth = 600;
@@ -188,7 +189,7 @@ const proxiesListStoreKey = PageStorageKey<String>('proxies_list');
 const toolsStoreKey = PageStorageKey<String>('tools');
 const profilesStoreKey = PageStorageKey<String>('profiles');
 
-const defaultPrimaryColor = 0xFFF04D13;
+const defaultPrimaryColor = 0xFFF44847;
 
 const maxLogsLength = 1024;
 const maxRequestsLength = 2000;
@@ -198,14 +199,14 @@ const pausedMaxDnsQueriesLength = maxDnsQueriesLength * 2;
 
 const trafficSampleLength = 30;
 
-// The app's own orange-red, then iOS 27's system colors but the deeper blue of
-// earlier iOS, in the order of the macOS accent colors.
+// The app's own red, then iOS 27's system colors but the deeper blue of
+// earlier iOS, in the order of the macOS accent colors, without the system red
+// that looks the same as the app's.
 const defaultPrimaryColors = [
   defaultPrimaryColor,
   0xFF007AFF,
   0xFFCB30E0,
   0xFFFF2D55,
-  0xFFFF383C,
   0xFFFF8D28,
   0xFFFFCC00,
   0xFF34C759,

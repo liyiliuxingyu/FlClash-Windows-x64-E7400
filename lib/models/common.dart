@@ -206,15 +206,6 @@ extension TrackerInfoExt on TrackerInfo {
     return metadata.destinationIP;
   }
 
-  String get progressText {
-    final process = metadata.process;
-    final uid = metadata.uid;
-    if (uid != 0) {
-      return '$process($uid)'.trim();
-    }
-    return process.trim();
-  }
-
   String get ruleText => rulePayload.isNotEmpty ? '$rule($rulePayload)' : rule;
 
   /// Of the routes the core names no rule for, only the Global mode shows.
@@ -509,10 +500,8 @@ String _decodeDavPassword(String? value) {
   }
 }
 
-@Freezed(toStringOverride: false)
+@freezed
 abstract class DAVProps with _$DAVProps {
-  const DAVProps._();
-
   const factory DAVProps({
     required String uri,
     required String user,
@@ -524,10 +513,6 @@ abstract class DAVProps with _$DAVProps {
 
   factory DAVProps.fromJson(Map<String, Object?> json) =>
       _$DAVPropsFromJson(json);
-
-  @override
-  String toString() =>
-      'DAVProps(uri: $uri, user: $user, password: ***, fileName: $fileName)';
 }
 
 @freezed
@@ -831,20 +816,6 @@ extension ScriptExt on Script {
   Future<FileInfo?> get fileInfo async => File(await path).getFileInfo();
 
   Future<String?> get content async => readTextFileTask(await path);
-
-  Future<Script> save(String content) async {
-    final file = File(await path);
-    if (!await file.exists()) {
-      await file.create(recursive: true);
-    }
-    await file.writeAsString(content);
-    return copyWith(lastUpdateTime: DateTime.now());
-  }
-
-  Future<Script> update() async {
-    final response = await request.getTextResponseForUrl(url!);
-    return save(response.data ?? '');
-  }
 }
 
 @freezed
@@ -879,7 +850,9 @@ abstract class MitmModule with _$MitmModule {
 extension MitmModuleExt on MitmModule {
   bool get isRemote => url != null;
 
-  String get fileName => '$id.txt';
+  static String fileNameOf(int id) => '$id.txt';
+
+  String get fileName => fileNameOf(id);
 
   String get updatingKey => 'mitm_module_$id';
 
@@ -921,15 +894,10 @@ extension ClashProviderExt on ClashProvider {
   /// An mrs set is a zstd stream, which no text editor can round-trip.
   bool get isTextContent => format != RuleProviderFormat.mrs;
 
-  /// [format] is the source's; classical rules have no mrs form.
-  bool get isCompiled =>
-      isTextContent && behavior != RuleProviderBehavior.classical;
-
   Future<String> get path => appPath.getProviderCachePath(fileName);
 
-  Future<String> get compiledPath async => '${await path}.mrs';
-
-  Future<String> get corePath => isCompiled ? compiledPath : path;
+  /// Where older builds compiled the copy they handed the Core.
+  Future<String> get legacyCompiledPath async => '${await path}.mrs';
 
   Future<FileInfo?> get fileInfo async => File(await path).getFileInfo();
 
@@ -937,13 +905,9 @@ extension ClashProviderExt on ClashProvider {
     return copyWith(behavior: info.behavior, format: info.format);
   }
 
+  /// The Core reads behavior and format from the content.
   Map<String, dynamic> definition(String path) {
-    return {
-      'type': 'file',
-      'path': path,
-      'behavior': behavior.name,
-      'format': isCompiled ? RuleProviderFormat.mrs.name : format.name,
-    };
+    return {'type': 'file', 'path': path};
   }
 }
 
@@ -1044,13 +1008,6 @@ extension IconSetExt on IconSet {
   String get updatingKey => 'icon_set_$id';
 }
 
-bool _isHttpUrl(String value) {
-  final uri = Uri.tryParse(value);
-  return uri != null &&
-      (uri.isScheme('http') || uri.isScheme('https')) &&
-      uri.host.isNotEmpty;
-}
-
 /// Reads the icon gallery format Quantumult X and Loon subscribe to:
 /// `{"name": ..., "icons": [{"name": ..., "url": ...}]}`.
 ({String name, List<IconSetIcon> icons}) parseIconSet(String content) {
@@ -1065,7 +1022,7 @@ bool _isHttpUrl(String value) {
       continue;
     }
     final url = item['url'];
-    if (url is! String || !_isHttpUrl(url) || !seen.add(url)) {
+    if (url is! String || httpUri(url) == null || !seen.add(url)) {
       continue;
     }
     final name = item['name'];

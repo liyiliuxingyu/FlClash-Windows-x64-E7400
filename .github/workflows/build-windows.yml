@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 env:
-  FLUTTER_VERSION: '3.50.2'
+  FLUTTER_VERSION: '3.50.3'
   GO_VERSION: '1.27.3'
 
 jobs:
@@ -30,7 +30,7 @@ jobs:
         run: |
           cp patches/ca-certificates.crt concord/assets/ca-certificates.crt
           printf '[toolchain]\nchannel = "1.100.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > concord/rust-toolchain.toml
-          printf '[toolchain]\nchannel = "1.99.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > plugins/rust_api/rust/rust-toolchain.toml
+          printf '[toolchain]\nchannel = "1.99.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > plugins/native/rust/rust-toolchain.toml
           grep -n 'set_impeller_switch' windows/runner/main.cpp
 
       - name: Setup Go
@@ -65,7 +65,7 @@ jobs:
           if [ "${{ github.ref_type }}" = "tag" ]; then
             version="${GITHUB_REF_NAME#v}"
           else
-            version="0.9.6-pre.2"
+            version="0.9.7-pre.2"
           fi
           sed -i "s/^version: .*/version: ${version}+$(date -u +%Y%m%d)/" pubspec.yaml
           grep '^version:' pubspec.yaml
@@ -81,7 +81,6 @@ jobs:
           gcc --version | Select-Object -First 1
           & "C:\Program Files\NASM\nasm.exe" -v
           cmake --version | Select-Object -First 1
-          Get-ChildItem Env: | Where-Object { $_.Name -match 'INCLUDE|LIB|LIBCLANG|RUST|CARGO|GO' } | Format-Table -AutoSize
 
       - name: Flutter dependencies
         run: flutter pub get
@@ -94,8 +93,6 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem -Recurse -File .dart_tool -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.log$' } | ForEach-Object { Write-Output "=== $($_.FullName) ==="; Get-Content $_.FullName -Tail 300 }
-          Get-ChildItem -Recurse -File .dart_tool -Filter '*.log' -ErrorAction SilentlyContinue | Measure-Object | Format-List
-          Get-ChildItem -Force | Format-Table Name,Length
 
       - name: List artifacts
         shell: pwsh

@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
-import 'package:fl_clash/common/service_probe.dart';
+import 'package:fl_clash/core/service_probe.dart';
 import 'package:fl_clash/core/core.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -31,9 +31,6 @@ import '../../helpers/glyph_finders.dart';
 import '../../helpers/test_app.dart';
 import '../../helpers/host_scaffold.dart';
 
-RouteHitDto _hitDto(RouteHit hit) =>
-    RouteHitDto(host: hit.host, proxy: hit.proxy, exit: hit.exit);
-
 ServiceItem _serviceItemDto(ServiceCheckItem item) => ServiceItem(
   name: item.name,
   status: item.status,
@@ -43,7 +40,6 @@ ServiceItem _serviceItemDto(ServiceCheckItem item) => ServiceItem(
   chains: item.chains,
   checkedAt: item.checkedAt,
   stamp: RouteStampDto(epoch: item.coreEpoch, version: item.routeVersion),
-  hits: item.hits.map(_hitDto).toList(),
 );
 
 OutboundIp _outboundIpDto(OutboundIpResult result) => OutboundIp(
@@ -53,8 +49,6 @@ OutboundIp _outboundIpDto(OutboundIpResult result) => OutboundIp(
   chains: result.chains,
   error: result.error,
   stamp: RouteStampDto(epoch: result.coreEpoch, version: result.routeVersion),
-  hits: result.hits.map(_hitDto).toList(),
-  nodeHits: result.nodeHits.map(_hitDto).toList(),
 );
 
 ServiceCheckItem _item(
@@ -522,9 +516,7 @@ void main() {
       'a quality page settles the sheet once at the short sheet height '
       '${loaded ? 'when loaded' : 'while loading'}',
       (tester) async {
-        tester.view.physicalSize = const Size(400, 800);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
+        setTestView(tester, const Size(400, 800));
         answer(
           (params) => [
             for (final name in params.names)
@@ -566,9 +558,7 @@ void main() {
   }
 
   testWidgets('the address sheet is as tall loading as loaded', (tester) async {
-    tester.view.physicalSize = const Size(600, 2400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    setTestView(tester, const Size(600, 2400));
     Future<double> heightOf(IpQuality? ipQuality) async {
       answer(
         (_) => [
@@ -731,6 +721,7 @@ void main() {
   testWidgets('the sheet is only as tall as the services it lists', (
     tester,
   ) async {
+    setTestView(tester, const Size(400, 800));
     answer((params) => const []);
     await tester.pumpWidget(
       app(

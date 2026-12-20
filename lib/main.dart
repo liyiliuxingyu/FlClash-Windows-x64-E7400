@@ -8,15 +8,19 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:rust_api/rust_api.dart';
+import 'package:native/native.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'application.dart';
 import 'bootstrap.dart';
-import 'common/app_data.dart';
+import 'plugins/app.dart';
+import 'providers/app_data.dart';
 import 'common/common.dart';
 import 'common/preferences_store.dart';
 import 'common/window.dart';
+import 'manager/held_escape_guard.dart';
+import 'providers/http.dart';
+import 'state.dart';
 
 void main() {
   runZonedGuarded(
@@ -37,14 +41,17 @@ void main() {
       };
       try {
         await RustLib.init();
-        final version = await system.init();
+        final version = await system.init(() => app!.getDeviceInfo());
         final container = await bootstrap.init(version);
         await FlClashHttpOverrides.trustCoreRoots();
         HttpOverrides.global = FlClashHttpOverrides(container);
-        request.attach(container.read);
-        runApp(buildAppRoot(container));
+        request.attach(
+          proxyFor: (uri) => FlClashHttpOverrides.findProxyFor(container, uri),
+          userAgent: () => globalState.ua,
+        );
+        runApp(guardedRoot(buildAppRoot(container)));
       } catch (e, s) {
-        runApp(initFailureApp(e, s));
+        runApp(guardedRoot(initFailureApp(e, s)));
         unawaited(window?.showInitFailure(onExit: _exitAfterInitFailure));
       }
     },
@@ -55,6 +62,9 @@ void main() {
     },
   );
 }
+
+@visibleForTesting
+Widget guardedRoot(Widget app) => HeldEscapeGuard(child: app);
 
 @visibleForTesting
 Widget buildAppRoot(ProviderContainer container) {

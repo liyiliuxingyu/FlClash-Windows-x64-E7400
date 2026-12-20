@@ -76,12 +76,29 @@ final class WatchFrame<S, E> {
   });
 }
 
+/// A watch's opening answer, still encoded. [decode] works only once.
+final class EncodedSnapshot {
+  final TransferableTypedData _answer;
+
+  EncodedSnapshot._(Uint8List answer)
+    : _answer = TransferableTypedData.fromList([answer]);
+
+  Object? decode() {
+    final answer = _decoder.convert(_answer.materialize().asUint8List()) as Map;
+    return (answer['result'] as Map)['snapshot'];
+  }
+}
+
+/// Reads a result off the frame as it came, or null to have it decoded.
+typedef _FrameReader = Object? Function(Uint8List frame);
+
 class _Pending {
   final Completer<Object?> completer = Completer<Object?>();
   final Decoder<Object?> decode;
+  final _FrameReader? read;
   Timer? timer;
 
-  _Pending(this.decode);
+  _Pending(this.decode, this.read);
 }
 
 typedef _FrameWriter = void Function(List<int>);
@@ -130,7 +147,12 @@ final class CoreClient {
   /// The last hello of the live session, null while there is none.
   HelloResult? get session => _session;
 
-  Future<HelloResult> ready([Duration? timeout]) async {
+  Future<HelloResult> ready([Duration? timeout]) async =>
+      (await _ready(timeout)).hello;
+
+  Future<({int generation, HelloResult hello})> _ready(
+    Duration? timeout,
+  ) async {
     if (_closed) {
       throw _unavailable('Core client is closed', 'transport_disconnected');
     }
@@ -155,10 +177,11 @@ final class CoreClient {
       _helloGeneration = generation;
       _hello = _sayHello(generation);
     }
-    return _hello!;
+    return (generation: generation, hello: await _hello!);
   }
 
   Future<HelloResult> _sayHello(int generation) async {
+    final timer = Stopwatch()..start();
     try {
       final call = _begin<HelloResult>(
         'core.hello',
@@ -180,6 +203,8 @@ final class CoreClient {
         _hello = null;
       }
       rethrow;
+    } finally {
+      commonPrint.log('Core RPC core.hello ${timer.elapsedMicroseconds} us');
     }
   }
 
@@ -279,16 +304,33 @@ final class CoreClient {
     Duration? timeout,
   }) async {
     final wait = timeout ?? _defaultTimeout;
-    await ready(wait < connectTimeout ? wait : connectTimeout);
-    final call = _begin<_Opened<S>>(method, params, (result) {
-      final body = result as JsonMap;
-      return (sub: body['sub'] as int, snapshot: decode(body['snapshot']));
-    }, wait);
+    final (:generation, hello: _) = await _ready(
+      wait < connectTimeout ? wait : connectTimeout,
+    );
+    final send = _targetedWriter(generation);
+    Stopwatch? timer;
+    final call = _begin<_Opened<S>>(
+      method,
+      params,
+      (result) {
+        final body = result as JsonMap;
+        return (sub: body['sub'] as int, snapshot: decode(body['snapshot']));
+      },
+      wait,
+      write: (frame) {
+        send(frame);
+        timer = Stopwatch()..start();
+      },
+    );
     try {
       final opened = await call.result;
       return opened.snapshot as S;
     } finally {
+      final elapsed = timer?.elapsedMicroseconds;
       _notify('\$/cancel', {'id': call.id});
+      if (elapsed != null) {
+        commonPrint.log('Core RPC $method $elapsed us');
+      }
     }
   }
 
@@ -313,12 +355,25 @@ final class CoreClient {
         'maxBatchMs': ?maxBatchMs,
         'maxBatchBytes': ?maxBatchBytes,
       },
-      decodeSnapshot,
+      _Watch._openedDecoder(decodeSnapshot),
       decodeEvent,
       isLast,
     );
     return watch.stream;
   }
+
+  Stream<WatchFrame<EncodedSnapshot, E>> watchEncoded<E>(
+    String method, {
+    required E Function(JsonMap event) decodeEvent,
+  }) => _Watch<EncodedSnapshot, E>(
+    this,
+    method,
+    {'credit': 0},
+    _refuseUnreadOpen,
+    decodeEvent,
+    null,
+    readOpened: _readEncodedOpen,
+  ).stream;
 
   ({int id, Future<T> result}) _begin<T>(
     String method,
@@ -326,6 +381,7 @@ final class CoreClient {
     Decoder<T> decode,
     Duration timeout, {
     _FrameWriter? write,
+    _FrameReader? read,
   }) {
     if (_closed) {
       return (
@@ -336,7 +392,7 @@ final class CoreClient {
       );
     }
     final id = ++_nextId;
-    final pending = _Pending(decode);
+    final pending = _Pending(decode, read);
     _pending[id] = pending;
     pending.timer = Timer(timeout, () {
       _abandon(id, TimeoutException('Core method $method timed out', timeout));
@@ -468,11 +524,18 @@ final class CoreClient {
       );
       return;
     }
-    if (id != null && frame.length >= coreOffloadBytes) {
-      final pending = _pending[id];
-      if (pending != null) {
-        unawaited(_decodeAway(id, frame, pending));
-        return;
+    if (id != null) {
+      if (_pending[id] case final pending?) {
+        if (pending.read?.call(frame) case final result?) {
+          _pending.remove(id);
+          pending.timer?.cancel();
+          pending.completer.complete(result);
+          return;
+        }
+        if (frame.length >= coreOffloadBytes) {
+          unawaited(_decodeAway(id, frame, pending));
+          return;
+        }
       }
     }
     final Object? decoded;
@@ -617,15 +680,15 @@ final class CoreClient {
         if (generation != _helloGeneration) {
           return;
         }
-        _retire(
-          error == null
-              ? _unavailable('Core transport disconnected')
-              : CoreMethodException(
-                  code: 'transport_error',
-                  message: 'Core transport failed',
-                  details: error.toString(),
-                ),
-        );
+        _retire(switch (error) {
+          null => _unavailable('Core transport disconnected'),
+          CoreMethodException() => error,
+          _ => CoreMethodException(
+            code: 'transport_error',
+            message: 'Core transport failed',
+            details: error.toString(),
+          ),
+        });
     }
   }
 

@@ -13,9 +13,11 @@ import 'desktop/helper_client.dart';
 import 'desktop/launcher.dart';
 import 'desktop/lifecycle.dart';
 import 'desktop/model.dart';
+import 'desktop/privilege.dart';
 import 'desktop/transport.dart';
+import 'error_message.dart';
 
-class CoreService extends CoreBackend implements ListenerBackend {
+class CoreService extends CoreBackend {
   static CoreService? _instance;
 
   final DesktopCoreLifecycleController _lifecycle;
@@ -37,7 +39,7 @@ class CoreService extends CoreBackend implements ListenerBackend {
     final lifecycle = DesktopCoreLifecycle(
       transport: IpcCoreTransport(address: address),
       launcherResolver: HelperLauncherResolver(
-        hasHelper: system.hasHelperService && !safeModeBuild,
+        hasHelper: system.hasHelperService && !developerBuild,
         directLauncher: directLauncher,
         helperLauncher: HelperLauncher(helperClient),
         helperReady: () => helperClient.readiness(),
@@ -74,7 +76,11 @@ class CoreService extends CoreBackend implements ListenerBackend {
   @override
   Stream<String> get crashes => _lifecycle.crashEvents.map((failure) {
     commonPrint.log('Core session lost: $failure', logLevel: LogLevel.warning);
-    return coreSessionLostMessage(failure.cause, currentAppLocalizations);
+    return coreSessionLostMessage(
+      failure.cause,
+      currentAppLocalizations,
+      code: failure.code,
+    );
   });
 
   @override
@@ -93,9 +99,6 @@ class CoreService extends CoreBackend implements ListenerBackend {
   Future<CoreLifecycleResult> restart() => _lifecycle.restart();
 
   @override
-  Future<CoreLifecycleResult> stop() => _lifecycle.stop();
-
-  @override
   Future<CoreLifecycleResult> close() {
     return _closeOperation ??= _close();
   }
@@ -107,12 +110,6 @@ class CoreService extends CoreBackend implements ListenerBackend {
       await _client?.close();
     }
   }
-
-  @override
-  Future<void> startListener() => api.startEngine();
-
-  @override
-  Future<void> stopListener() => api.stopEngine();
 }
 
 final coreService = system.isDesktop ? CoreService() : null;

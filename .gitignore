@@ -72,7 +72,7 @@ docs/
 /macos/build/
 /env.json
 /core_sha256.json
-/plugins/rust_api/.claude/
+/plugins/native/.claude/
 /issue-triage/
 devtools_options.yaml
 
@@ -81,5 +81,3 @@ devtools_options.yaml
 .fvmrc
 /coverage/lcov.info
 
-# local build outputs
-/libclash/

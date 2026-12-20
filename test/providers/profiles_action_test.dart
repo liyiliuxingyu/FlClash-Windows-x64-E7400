@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/api/dto.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
@@ -12,6 +13,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:yaml/yaml.dart';
 
 import '../helpers/app_paths.dart';
@@ -39,8 +41,8 @@ void main() {
   setUp(() {
     mocks = coreMocks();
     when(
-      () => mocks.api.validateConfig(any()),
-    ).thenAnswer((_) async => const []);
+      () => mocks.api.checkFile(),
+    ).thenAnswer((_) async => const ProfilePreview());
     container = ProviderContainer(
       overrides: [
         profilesProvider.overrideWith(TestProfiles.new),
@@ -94,7 +96,7 @@ void main() {
       expect(await savedProxies(profile), [
         {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
       ]);
-      verify(() => mocks.api.validateConfig(any())).called(1);
+      verify(() => mocks.api.checkFile()).called(1);
     });
 
     test('names an unnamed proxy after its server', () async {
@@ -141,7 +143,7 @@ void main() {
 
       expect(find.text(currentAppLocalizations.shareLinksInvalid), findsOne);
       expect(container.read(profilesProvider), isEmpty);
-      verifyNever(() => mocks.api.validateConfig(any()));
+      verifyNever(() => mocks.api.checkFile());
     });
   });
 
@@ -184,37 +186,83 @@ void main() {
       verify(() => mocks.api.decodeLinks(links)).called(1);
     });
 
-    testWidgets('names the link no proxy can be read from and adds nothing', (
+    Future<void> expectBatchFailure(
+      WidgetTester tester,
+      List<String> links,
+    ) async {
+      final logs = <String>[];
+      final previous = debugPrint;
+      addTearDown(() => debugPrint = previous);
+      debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+      await pumpHost(tester);
+
+      await tester.runAsync(
+        () => container
+            .read(profilesActionProvider.notifier)
+            .addProfilesFromLinks(links),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+
+      expect(logs.join(), contains('#1'));
+    }
+
+    testWidgets(
+      'keeps the task number in the log and message when a subscription fails',
+      (tester) async {
+        globalState.packageInfo = PackageInfo(
+          appName: 'FlClash',
+          packageName: 'com.follow.clash',
+          version: '1.0.0',
+          buildNumber: '1',
+        );
+        await expectBatchFailure(tester, [
+          'https://user:pass@a.test/sub?token=first-secret',
+        ]);
+        expect(find.textContaining('#1:'), findsOne);
+      },
+    );
+
+    testWidgets('a malformed subscription shows the parse error', (
       tester,
     ) async {
+      await expectBatchFailure(tester, [
+        'https://user:pass@[bad/sub?token=first-secret',
+      ]);
+      expect(find.textContaining('FormatException'), findsOne);
+    });
+
+    testWidgets('a decoder failure reports its reason', (tester) async {
+      when(
+        () => mocks.api.decodeLinks(links),
+      ).thenThrow(StateError('user:pass token=first-secret'));
+      await expectBatchFailure(tester, links);
+      expect(find.textContaining('user:pass token=first-secret'), findsOne);
+    });
+
+    testWidgets('names the unreadable link inside a numbered batch', (
+      tester,
+    ) async {
+      const links = [
+        'vless://user:pass@a.test:443?token=first-secret',
+        'trojan://user:pass@b.test:443?token=second-secret',
+      ];
       when(() => mocks.api.decodeLinks(links)).thenAnswer(
         (_) async => [
           [
             {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
           ],
           const [],
-          [
-            {'name': '', 'type': 'ss', 'server': 'ss.example.com'},
-          ],
         ],
       );
-      await pumpHost(tester);
-
-      await container
-          .read(profilesActionProvider.notifier)
-          .addProfilesFromLinks(links);
-      await tester.pump(const Duration(seconds: 1));
-      await tester.pumpAndSettle();
-
+      await expectBatchFailure(tester, links);
       final l10n = currentAppLocalizations;
       expect(
-        find.text(
-          l10n.failedItem(links.first, l10n.shareLinkUnreadable(links[1])),
-        ),
+        find.text(l10n.failedItem('#1', l10n.shareLinkUnreadable(links[1]))),
         findsOne,
       );
       expect(container.read(profilesProvider), isEmpty);
-      verifyNever(() => mocks.api.validateConfig(any()));
+      verifyNever(() => mocks.api.checkFile());
     });
   });
 }

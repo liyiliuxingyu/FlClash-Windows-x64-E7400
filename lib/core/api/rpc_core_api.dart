@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/constant.dart';
+import 'package:fl_clash/common/recipe.dart';
 import 'package:fl_clash/enum/enum.dart';
 
 import 'core_api.dart';
@@ -71,8 +72,11 @@ final class RpcCoreApi implements CoreApi {
   Future<void> releaseMemory() => _command('core.releaseMemory');
 
   @override
-  Future<CoreStats> stats() =>
-      _call('core.stats', (r) => CoreStats.fromJson(_object(r)));
+  Future<CoreStats> stats({StatsView? view}) => _call(
+    'core.stats',
+    (r) => CoreStats.fromJson(_object(r)),
+    params: view == null ? null : {'view': view.name},
+  );
 
   @override
   Future<CapabilitiesInfo> capabilities() =>
@@ -86,13 +90,10 @@ final class RpcCoreApi implements CoreApi {
   Future<void> debugCrash() => _command('debug.crash');
 
   @override
-  Future<EngineStatus> engineStatus() async {
-    await client.ready();
-    return client.snapshot(
-      'engine.state',
-      decode: (r) => EngineStatus.fromJson(_object(r)),
-    );
-  }
+  Future<EngineStatus> engineStatus() => client.snapshot(
+    'engine.state',
+    decode: (r) => EngineStatus.fromJson(_object(r)),
+  );
 
   @override
   Stream<EngineStatus> watchEngineStatus() {
@@ -125,11 +126,10 @@ final class RpcCoreApi implements CoreApi {
   }
 
   @override
-  Future<void> setExitNode(String exitNode) =>
-      _command('mesh.setExitNode', params: {..._tailnet, 'exitNode': exitNode});
+  Future<void> logoutTailnet() => _command('mesh.logout', params: _tailnet);
 
   @override
-  Future<void> logoutTailnet() => _command('mesh.logout', params: _tailnet);
+  Future<void> loginTailnet() => _command('mesh.login', params: _tailnet);
 
   @override
   Future<MeshPingResult> pingPeer(String addr, {required Duration timeout}) =>
@@ -150,24 +150,29 @@ final class RpcCoreApi implements CoreApi {
   Future<void> stopEngine() => _command('engine.stop');
 
   @override
-  Future<List<WarningInfo>> applyConfig({
-    String? profilePath,
-    JsonMap? overlay,
-    Map<String, String> selection = const {},
+  Future<ConfigApplyResult> applyConfig({
+    required ApplyProfile profile,
+    required Map<String, String> selection,
     required CoreOptionsArg options,
-    JsonMap? host,
+    required HostSettings host,
+    required JsonMap tailscaleInbound,
     int? generation,
   }) {
+    final (kind, fields) = profile.source;
     return _call(
       'config.apply',
-      (r) => warningsOf(_object(r)),
+      (r) => ConfigApplyResult.fromJson(_object(r)),
       generation: generation,
       params: {
-        if (profilePath != null) 'profile': _profile(profilePath),
-        'overlay': ?overlay,
-        'selection': selection,
-        'options': options.toJson(),
-        'host': ?host,
+        'source': {
+          kind: {
+            ...fields,
+            'selection': selection,
+            'options': options.toJson(),
+            'host': host.toJson(),
+            'tailscaleInbound': tailscaleInbound,
+          },
+        },
       },
     );
   }
@@ -185,13 +190,6 @@ final class RpcCoreApi implements CoreApi {
       _call('config.general', (r) => GeneralStateDto.fromJson(_object(r)));
 
   @override
-  Future<List<IssueInfo>> validateConfig(String profilePath) => _call(
-    'config.validate',
-    (r) => issuesOf(_object(r)),
-    params: {'profile': _profile(profilePath)},
-  );
-
-  @override
   Future<TextOutput> decryptConfig(
     String profilePath,
     String key, {
@@ -207,42 +205,13 @@ final class RpcCoreApi implements CoreApi {
   );
 
   @override
-  Future<ConfigReadOutput> readConfig(
-    String profilePath, {
-    String? outputFile,
+  Future<ProfilePreview> previewProfile(
+    Recipe recipe, {
+    bool document = false,
   }) => _call(
-    'config.read',
-    (r) => ConfigReadOutput.fromJson(_object(r)),
-    params: {'profile': _profile(profilePath), ..._output(outputFile)},
-  );
-
-  @override
-  Future<ProfileInspect> inspectProfile(String profilePath) => _call(
-    'profile.inspect',
-    (r) => ProfileInspect.fromJson(_object(r)),
-    params: {'profile': _profile(profilePath)},
-  );
-
-  @override
-  Future<ProfileOutbounds> profileOutbounds(String profilePath) => _call(
-    'profile.outbounds',
-    (r) => ProfileOutbounds.fromJson(_object(r)),
-    params: {'profile': _profile(profilePath)},
-  );
-
-  @override
-  Future<TextOutput> buildProfile(
-    String profilePath,
-    JsonMap overlay, {
-    String? outputFile,
-  }) => _call(
-    'profile.build',
-    (r) => TextOutput.fromJson(_object(r)),
-    params: {
-      'profile': _profile(profilePath),
-      'overlay': overlay,
-      ..._output(outputFile),
-    },
+    'profile.preview',
+    (r) => ProfilePreview.fromJson(_object(r)),
+    params: {'compose': recipe.toJson(), if (document) 'document': true},
   );
 
   @override
@@ -252,14 +221,14 @@ final class RpcCoreApi implements CoreApi {
   @override
   Stream<ProxyUpdate> watchProxies() {
     return client
-        .watch<ProxyGroupsDto, ProxyDelta>(
+        .watchEncoded<ProxyDelta>(
           'proxy.watch',
-          decodeSnapshot: (r) => ProxyGroupsDto.fromJson(_object(r)),
           decodeEvent: ProxyDelta.fromJson,
         )
         .expand(
           (frame) => [
-            if (frame.snapshot case final snapshot?) ProxiesReset(snapshot),
+            if (frame.snapshot case final snapshot?)
+              _EncodedProxiesReset(snapshot),
             for (final delta in frame.events) ProxiesChanged(delta),
           ],
         );
@@ -370,8 +339,8 @@ final class RpcCoreApi implements CoreApi {
   Future<Object?> ruleList() => _call('rule.list', (r) => _object(r));
 
   @override
-  Future<RuleSetInfoDto> compileRuleSet(String name, {String? url}) => _call(
-    'ruleSet.compile',
+  Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url}) => _call(
+    'ruleSet.inspect',
     (r) => RuleSetInfoDto.fromJson(_object(r)),
     params: {'name': name, 'url': ?url},
   );
@@ -513,30 +482,16 @@ final class RpcCoreApi implements CoreApi {
   }
 
   @override
-  Future<RouteCheckResult> checkRoutes(
-    List<List<RouteHitDto>> routes, {
-    Duration? timeout,
-  }) => _call(
-    'route.check',
-    (r) => RouteCheckResult.fromJson(_object(r)),
-    params: {
-      'routes': [
-        for (final route in routes) [for (final hit in route) hit.toJson()],
-      ],
-    },
-    timeout: timeout,
-  );
-
-  @override
   Future<OutboundIp> outboundIp(
     String proxy,
     List<String> urls, {
+    String? reuse,
     required int timeout,
     Duration? guard,
   }) => _call(
     'probe.outboundIp',
     (r) => OutboundIp.fromJson(_object(r)),
-    params: {'proxy': proxy, 'urls': urls, 'timeout': timeout},
+    params: {'proxy': proxy, 'urls': urls, 'timeout': timeout, 'reuse': ?reuse},
     timeout: guard,
   );
 
@@ -678,3 +633,14 @@ final class RpcCoreApi implements CoreApi {
 }
 
 Object? _resultOrNull(Object? result) => _object(result)['result'];
+
+final class _EncodedProxiesReset extends ProxiesReset {
+  final EncodedSnapshot _snapshot;
+
+  _EncodedProxiesReset(this._snapshot);
+
+  @override
+  late final ProxyGroupsDto groups = ProxyGroupsDto.fromJson(
+    _object(_snapshot.decode()),
+  );
+}

@@ -15,7 +15,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/intl.dart';
-import 'package:rust_api/tray.dart';
+import 'package:native/tray.dart';
 
 import '../helpers/fake_desktop_window.dart';
 import '../helpers/fake_tray_host.dart';
@@ -252,6 +252,8 @@ void main() {
     final wasAttached = globalState.isAttach;
     globalState.isAttach = true;
     addTearDown(() => globalState.isAttach = wasAttached);
+    logPort = globalState.addLog;
+    addTearDown(() => logPort = null);
     trayHost.showFailure = 'called off the main thread';
     // setUp's queue sits in the real zone, which never runs in a fake-async body.
     Tray.instance.resetForTesting(trayHost);

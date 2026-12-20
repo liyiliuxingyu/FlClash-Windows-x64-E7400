@@ -5,7 +5,7 @@ enum _RestartStep { idle, reapply, fresh }
 final class CoreRestart {
   final _done = Completer<bool>();
   TunGrant? _grant;
-  _RunRequest? _run;
+  Preparation? _run;
   _RestartStep _pending = _RestartStep.fresh;
 
   CoreRestart._();
@@ -26,8 +26,12 @@ final class CoreRestart {
 }
 
 mixin _SetupRestart on _$SetupAction, _SetupTunAuthorization {
-  Future<SetupResult> _applyAfterRestart(CoreRestart restart);
-  Future<bool> _endStart(_RunRequest request, bool applied);
+  Future<SetupResult> _applyAfterRestart(
+    CoreRestart restart,
+    _RestartStep step,
+  );
+  void _prepareRestart(CoreRestart restart);
+  Future<bool> _endStart(Preparation task, bool applied);
 
   CoreRestart? _restart;
 
@@ -70,6 +74,7 @@ mixin _SetupRestart on _$SetupAction, _SetupTunAuthorization {
 
   Future<bool> _runRestart(CoreRestart request) {
     _restart = request;
+    _prepareRestart(request);
     request._done.complete(_work(request));
     return request._done.future;
   }
@@ -91,7 +96,7 @@ mixin _SetupRestart on _$SetupAction, _SetupTunAuthorization {
           succeeded = false;
           break;
         }
-        succeeded = await _applyAfterRestart(request) is _Applied;
+        succeeded = await _applyAfterRestart(request, step) is SetupApplied;
       }
     } catch (error) {
       await _finish(request, false);

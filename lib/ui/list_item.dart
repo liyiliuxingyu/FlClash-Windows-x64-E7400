@@ -3,8 +3,6 @@ import 'package:flutter/widgets.dart';
 import 'package:prism_ui/icons/icons.dart';
 import 'package:prism_ui/prism_ui.dart';
 
-import 'nested_sheet.dart';
-
 sealed class _ListItemAction {
   const _ListItemAction();
 }
@@ -252,6 +250,7 @@ class ListItem<T> extends StatelessWidget {
         position: position,
         child: DecorationListItem(
           leading: leading,
+          useItemIcon: true,
           title: title,
           subtitle: subtitle,
           trailing: trailing,
@@ -266,6 +265,7 @@ class ListItem<T> extends StatelessWidget {
     }
     final row = ListRow(
       leading: leading,
+      useItemIcon: true,
       title: title,
       subtitle: subtitle,
       trailing: trailing,
@@ -383,11 +383,11 @@ class ListItem<T> extends StatelessWidget {
         return _buildRow(
           context,
           position: position,
-          // As an iOS pop-up row does, a tap anywhere on the row opens the
-          // menu out of its value.
+          // As on an iOS pop-up row, a tap anywhere opens the value's menu.
           onTap: () => openMenu?.call(),
           trailingInset: _OptionsValueButton.endInset,
           trailing: PopupAnchor(
+            bare: true,
             targetBuilder: (open) {
               openMenu = open;
               return _OptionsValueButton(

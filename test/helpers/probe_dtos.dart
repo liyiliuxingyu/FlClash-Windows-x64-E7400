@@ -5,7 +5,12 @@ import 'core_mocks.dart';
 
 typedef ServiceSweep = ({String proxy, List<String> names, int timeout});
 
-typedef OutboundAsk = ({String proxy, List<String> urls, int timeout});
+typedef OutboundAsk = ({
+  String proxy,
+  List<String> urls,
+  String? reuse,
+  int timeout,
+});
 
 ServiceItem serviceItem(
   String name, {
@@ -17,7 +22,6 @@ ServiceItem serviceItem(
   int checkedAt = 0,
   int epoch = 1,
   int version = 1,
-  List<RouteHitDto> hits = const [],
 }) => ServiceItem(
   name: name,
   status: status,
@@ -27,7 +31,6 @@ ServiceItem serviceItem(
   chains: chains,
   checkedAt: checkedAt,
   stamp: RouteStampDto(epoch: epoch, version: version),
-  hits: hits,
 );
 
 OutboundIp outboundIpOf({
@@ -36,19 +39,19 @@ OutboundIp outboundIpOf({
   int delay = 0,
   List<String> chains = const [],
   String? error,
+  String? route,
+  bool reused = false,
   int epoch = 1,
   int version = 1,
-  List<RouteHitDto> hits = const [],
-  List<RouteHitDto> nodeHits = const [],
 }) => OutboundIp(
   url: url,
   body: body,
   delay: delay,
   chains: chains,
   error: error,
+  route: route,
+  reused: reused,
   stamp: RouteStampDto(epoch: epoch, version: version),
-  hits: hits,
-  nodeHits: nodeHits,
 );
 
 void stubCheckServices(
@@ -79,6 +82,7 @@ void stubOutboundIp(
     () => api.outboundIp(
       any(),
       any(),
+      reuse: any(named: 'reuse'),
       timeout: any(named: 'timeout'),
       guard: any(named: 'guard'),
     ),
@@ -86,6 +90,7 @@ void stubOutboundIp(
     return answer((
       proxy: invocation.positionalArguments[0] as String,
       urls: invocation.positionalArguments[1] as List<String>,
+      reuse: invocation.namedArguments[#reuse] as String?,
       timeout: invocation.namedArguments[#timeout] as int,
     ));
   });

@@ -55,6 +55,32 @@ void main() {
     expect(state.profileProviders, {'Sub': subscription.id});
   });
 
+  testWidgets('a setup follows the trust of its subscription', (tester) async {
+    const profile = Profile(
+      id: 1,
+      type: ProfileType.url,
+      url: 'https://example.com/sub',
+      autoUpdateDuration: Duration.zero,
+      trustInbounds: true,
+    );
+    final container = ProviderContainer(
+      overrides: [
+        profilesProvider.overrideWith(() => TestProfiles([profile])),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const SizedBox.shrink(),
+      ),
+    );
+
+    final state = await container.read(setupStateProvider(profile.id).future);
+
+    expect(state.trustInbounds, isTrue);
+  });
+
   testWidgets('a custom setup leaves the extension out but keeps its exits', (
     tester,
   ) async {
@@ -157,7 +183,7 @@ void main() {
       [(module: on, details: moduleDetails('', moduleRead()))],
     );
     expect(
-      [for (final source in sources) (source.name, source.enabled)],
+      [for (final source in sources) (source.name, source.text != null)],
       [('1', true), ('2', false), ('3', false)],
     );
   });

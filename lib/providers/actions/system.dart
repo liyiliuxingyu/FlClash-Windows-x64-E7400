@@ -42,7 +42,7 @@ class SystemAction extends _$SystemAction {
   }
 
   Future<void> handleExit([bool needSave = true]) {
-    ref.read(setupActionProvider.notifier).endTrafficFeedForExit();
+    ref.read(runClockProvider.notifier).endFeedForExit();
     final coordinator = _exitCoordinator ??= SystemExitCoordinator(
       watchdogDuration: exitWatchdogDuration,
       // sing-box's FatalStopTimeout, which bounds its whole close, the system
@@ -133,7 +133,7 @@ class SystemAction extends _$SystemAction {
       if (system.isDesktop) {
         await _savePreferencesSafely();
       }
-      await system.back();
+      await app?.moveTaskToBack();
       await windowPort?.hide();
     } else {
       await handleExit();
@@ -146,8 +146,8 @@ class SystemAction extends _$SystemAction {
 
   void updateTun() {
     ref
-        .read(patchClashConfigProvider.notifier)
-        .update((state) => state.copyWith.tun(enable: !state.tun.enable));
+        .read(setupActionProvider.notifier)
+        .setTun(!ref.read(effectiveTunProvider));
   }
 
   void updateSystemProxy() {

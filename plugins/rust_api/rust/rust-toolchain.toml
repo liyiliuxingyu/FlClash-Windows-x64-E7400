@@ -1,4 +1,0 @@
-[toolchain]
-# native_toolchain_rust refuses a floating channel; bump this deliberately.
-channel = "1.99.0"
-profile = "minimal"

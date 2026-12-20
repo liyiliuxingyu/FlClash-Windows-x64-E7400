@@ -162,19 +162,15 @@ class LiveStatusRoute extends PopupRoute<void>
     with AlertMotionRouteMixin<void> {
   LiveStatusRoute({
     required this.anchor,
-    required this.separateCore,
+    required this.watch,
     required this.barrierColor,
     required this.barrierLabel,
-    this.statuses,
   });
 
   /// The bar button, in the navigator's coordinates.
   final Rect anchor;
 
-  final bool separateCore;
-
-  /// What the deck shows in place of the live statuses.
-  final List<LiveStatus>? statuses;
+  final WatchStatuses watch;
 
   @override
   final Color barrierColor;
@@ -202,8 +198,7 @@ class LiveStatusRoute extends PopupRoute<void>
   ) {
     return LayoutBuilder(
       builder: (context, constraints) => LiveStatusDeck(
-        separateCore: separateCore,
-        statuses: statuses,
+        watch: watch,
         placement: _placementOf(context, constraints.biggest, anchor: anchor),
       ),
     );
@@ -218,16 +213,13 @@ typedef _Placed = ({LiveStatus status, _Slot slot, bool leaving});
 class LiveStatusDeck extends ConsumerStatefulWidget {
   const LiveStatusDeck({
     super.key,
-    required this.separateCore,
+    required this.watch,
     required this.placement,
-    this.statuses,
   });
 
-  final bool separateCore;
+  final WatchStatuses watch;
 
   final DeckPlacement placement;
-
-  final List<LiveStatus>? statuses;
 
   @override
   ConsumerState<LiveStatusDeck> createState() => _LiveStatusDeckState();
@@ -263,8 +255,7 @@ class _LiveStatusDeckState extends ConsumerState<LiveStatusDeck>
     curve: _settleCurve,
   );
   late final ScrollController _listScroll;
-  final FocusNode _focus = FocusNode();
-  bool _remote = false;
+  final FocusNode _focus = FocusNode(skipTraversal: true);
   List<LiveStatus> _statuses = const [];
   int _count = 0;
   Object? _shownKey;
@@ -290,13 +281,6 @@ class _LiveStatusDeckState extends ConsumerState<LiveStatusDeck>
   void initState() {
     super.initState();
     _listScroll = sheetScrollController(context);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _remote = RemoteFocusAdapter.isEnabledOf(context);
-    _focus.skipTraversal = _remote;
   }
 
   @override
@@ -539,32 +523,47 @@ class _LiveStatusDeckState extends ConsumerState<LiveStatusDeck>
   }
 
   Widget _landing(LiveStatusDeckCard card) =>
-      _remote ? LandOnArrival(card: card, onArrival: _scheduleLanding) : card;
+      LandOnArrival(card: card, onArrival: _scheduleLanding);
 
   void _scheduleLanding() {
     final binding = WidgetsBinding.instance;
     binding.addPostFrameCallback((_) {
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
+      if (mounted &&
+          (ModalRoute.of(context)?.isCurrent ?? false) &&
+          FocusMovedByKey.instance.value) {
         landOnFrontCard(_focus);
       }
     });
     binding.ensureVisualUpdate();
   }
 
+  // Past a row's end the page policy moves onto the page behind the deck.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (_askKey != null || event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
     final direction = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowDown => 1,
-      LogicalKeyboardKey.arrowUp => -1,
+      LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+      LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+      LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+      LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+      _ => null,
+    };
+    if (direction == null) return KeyEventResult.ignored;
+    if (_focus.hasPrimaryFocus && landOnFrontCard(_focus)) {
+      return KeyEventResult.handled;
+    }
+    final step = switch (direction) {
+      TraversalDirection.down => 1,
+      TraversalDirection.up => -1,
       _ => 0,
     };
-    if (direction == 0) return KeyEventResult.ignored;
-    if (_openKey != null) {
-      _scrollList(direction);
-    } else if (!_remote || !moveWithinFrontCard(_focus, direction)) {
-      _step(direction);
+    if (_askKey != null || step == 0) {
+      moveWithinFrontCard(_focus, direction);
+    } else if (_openKey != null) {
+      _scrollList(step);
+    } else if (!moveWithinFrontCard(_focus, direction)) {
+      _step(step);
     }
     return KeyEventResult.handled;
   }
@@ -592,9 +591,7 @@ class _LiveStatusDeckState extends ConsumerState<LiveStatusDeck>
 
   @override
   Widget build(BuildContext context) {
-    final statuses =
-        widget.statuses ??
-        watchLiveStatuses(ref, separateCore: widget.separateCore);
+    final statuses = widget.watch(ref);
     _follow(statuses);
     final colorScheme = context.colorScheme;
     final appLocalizations = context.appLocalizations;
@@ -733,7 +730,7 @@ class _LiveStatusDeckState extends ConsumerState<LiveStatusDeck>
       key: card.key,
       child: CustomSingleChildLayout(
         delegate: _CardSlot(widget.placement),
-        child: _remote ? CardPlace(front: front, child: placed) : placed,
+        child: CardPlace(front: front, child: placed),
       ),
     );
   }

@@ -1,152 +1,131 @@
-part of '../action.dart';
+import 'dart:async';
+import 'dart:io';
 
-typedef BuiltProfile = ({
-  String yaml,
-  String md5,
-  ConfigCounts counts,
-  SetupBase? base,
-});
+import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/core/core.dart';
+import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/models/custom_profile_issues.dart';
+import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-class _SetupProfileBuilder {
-  _SetupProfileBuilder(this._readRef, this._core);
+/// A recipe and what the Core read it to make; [digest] is null when the
+/// preview was refused, which the apply then reports.
+typedef BuiltProfile = ({Recipe recipe, String? digest, ConfigCounts counts});
+
+class SetupProfileBuilder {
+  SetupProfileBuilder(this._readRef, this._core);
 
   final Ref Function() _readRef;
   final CoreController Function() _core;
-  ({String digest, Set<String> names})? _outboundNames;
+  Future<void> _sourceWrite = Future.value();
 
   Ref get _ref => _readRef();
 
   Future<BuiltProfile> build({
     required SetupState setupState,
-    required PatchClashConfig patchConfig,
+    required ConfigInputs inputs,
   }) async {
-    final core = _core();
-    final profileId = setupState.profileId;
-    final defaultUA = globalState.packageInfo.ua;
-    final networkSetting = _ref.read(
-      networkSettingProvider.select(
-        (state) => (
-          appendSystemDns: state.appendSystemDns,
-          bypassPrivateRoute: state.bypassPrivateRoute,
-          authentication: state.authentication,
-        ),
-      ),
-    );
-    final isCustom = setupState.profileType == ProfileType.custom;
-    final scriptContent = isCustom ? null : await setupState.script?.content;
-    final hasScript = scriptContent?.isNotEmpty == true;
-    final profileBase = profileId != null && !isCustom && !hasScript
-        ? await core.getProfileBase(profileId)
-        : null;
-    Map<String, dynamic> rawConfig = isCustom
-        ? {
-            'proxies': appProxiesPayload(
-              setupState.appProxies,
-              dialers: setupState.proxyDialers,
-              groups: setupState.proxyGroups,
-            ),
-          }
-        : profileBase?.base.config ??
-              (profileId == null ? {} : await core.readConfig(profileId));
-    final proxyGroups = isCustom ? setupState.proxyGroups : <ProxyGroup>[];
-    final rules = isCustom ? setupState.rules : <Rule>[];
-    if (setupState.profileType == ProfileType.url) {
-      rawConfig = sanitizeSubscriptionConfig(rawConfig);
+    final recipe = await recipeOf(setupState: setupState, inputs: inputs);
+    final ProfilePreview preview;
+    try {
+      preview = await _core().previewProfile(recipe);
+    } on CoreMethodException catch (error) {
+      if (error.kind != 'rejected') rethrow;
+      return (recipe: recipe, digest: null, counts: noConfigCounts);
     }
-    if (hasScript) {
-      rawConfig = await handleEvaluate(scriptContent!, rawConfig);
-    }
-    final directory = await appPath.profilesPath;
-    final hasCustomExit =
-        setupState.addedRules.any((rule) => rule.customExit) ||
-        setupState.mitmModules.any((module) => module.policies.isNotEmpty);
-    final injected = await _resolveInjectedProviders(
-      setupState,
-      proxyGroups: proxyGroups,
-      rules: rules,
-    );
-    final res = await makeRealProfileTask(
-      MakeRealProfileState(
-        rules: rules,
-        proxyGroups: proxyGroups,
-        injectedProxyProviders: injected.proxies,
-        injectedRuleProviders: injected.rules,
-        profilesPath: directory,
-        profileId: profileId,
-        rawConfig: rawConfig,
-        realPatchConfig: patchConfig,
-        overrides: setupState.overrides,
-        bypassPrivateRoute: networkSetting.bypassPrivateRoute,
-        appendSystemDns: networkSetting.appendSystemDns,
-        addedRules: setupState.addedRules,
-        defaultUA: defaultUA,
-        authentication: networkSetting.authentication.credentials,
-        exitTargets: setupState.exitTargets,
-        outboundNames: switch ((profileId, profileBase)) {
-          (final id?, final base?) when hasCustomExit => await _outboundNamesOf(
-            core,
-            id,
-            base.base.digest,
-          ),
-          _ => null,
-        },
-        defaultExitTarget: profileBase == null
-            ? null
-            : lastMatchTarget(profileBase.base.matchRules),
-        safeMode: _ref.read(safeModeProvider),
-        mitmModules: setupState.mitmModules,
-        tailscale: await _ref
-            .read(tailscaleSettingProvider)
-            .withDefaultHostname(
-              () => _ref.read(tailnetDefaultHostnameProvider.future),
-            ),
-        keepOverlay: profileBase != null,
-      ),
-    );
-    if (profileBase == null) {
-      return (yaml: res.yaml, md5: res.md5, counts: res.counts, base: null);
-    }
-    final (:base, :path) = profileBase;
     return (
-      yaml: res.yaml,
-      md5: '${res.md5}${base.digest}'.toMd5(),
+      recipe: recipe,
+      digest: preview.digest,
       counts: (
-        groups: res.counts.groups + base.proxyGroups,
-        proxies: res.counts.proxies + base.proxies,
-        rules: res.counts.rules + base.rules,
+        groups: preview.proxyGroups.length,
+        proxies: preview.proxies.length,
+        rules: preview.rules,
       ),
-      base: SetupBase(path: path, overlay: res.overlay ?? const {}),
     );
   }
 
-  Future<Set<String>> _outboundNamesOf(
-    CoreController core,
-    int profileId,
-    String digest,
-  ) async {
-    final cached = _outboundNames;
-    if (cached != null && cached.digest == digest) {
-      return cached.names;
-    }
-    final outbounds = await core.getProfileOutbounds(profileId);
-    final names = outboundNamesOf(outbounds);
-    _outboundNames = (digest: digest, names: names);
-    return names;
+  Future<Recipe> recipeOf({
+    required SetupState setupState,
+    required ConfigInputs inputs,
+  }) async {
+    final profileId = setupState.profileId;
+    final type = setupState.profileType;
+    final source = profileId != null && type != ProfileType.custom
+        ? await sourceRecipeOf(
+            profileId: profileId,
+            type: type,
+            trustInbounds: setupState.trustInbounds,
+            scriptId:
+                setupState.script?.id ??
+                _ref.read(profileProvider(profileId))?.scriptId,
+          )
+        : Recipe(source: await _writeSource(setupState));
+    return source.withPatch(
+      recipePatchOf(
+        PatchInputs(
+          patchConfig: inputs.patchConfig,
+          overrides: setupState.overrides,
+          bypassPrivateRoute: inputs.bypassPrivateRoute,
+          appendSystemDns: inputs.appendSystemDns,
+          addedRules: setupState.addedRules,
+          defaultUA: globalState.packageInfo.ua,
+          authentication: inputs.authentication.credentials,
+          exitTargets: setupState.exitTargets,
+          mitmModules: setupState.mitmModules,
+          tailscale: await inputs.tailscale.withDefaultHostname(
+            () => _ref.read(tailnetDefaultHostnameProvider.future),
+          ),
+        ),
+      ),
+      hostEffects: !_ref.read(isDeveloperBuildProvider),
+    );
+  }
+
+  /// A custom profile's proxies, groups and rules, or nothing without a
+  /// profile, as the trusted source of its recipe.
+  Future<String> _writeSource(SetupState setupState) async {
+    final path = await appPath.getProfileSourcePath(
+      setupState.profileId?.toString() ?? emptySourceName,
+    );
+    final injected = await _resolveInjectedProviders(setupState);
+    final text = await encodeYamlTask({
+      'proxies': appProxiesPayload(
+        setupState.appProxies,
+        dialers: setupState.proxyDialers,
+        groups: setupState.proxyGroups,
+      ),
+      if (setupState.proxyGroups.isNotEmpty)
+        'proxy-groups': [
+          for (final group in setupState.proxyGroups) group.definition,
+        ],
+      'rules': [for (final rule in setupState.rules) rule.rawValue],
+      if (injected.proxies.isNotEmpty) 'proxy-providers': injected.proxies,
+      if (injected.rules.isNotEmpty) 'rule-providers': injected.rules,
+    });
+    final write = _sourceWrite.then((_) async {
+      final file = File(path);
+      if (await file.exists() && await file.readAsString() == text) {
+        return;
+      }
+      await file.writeAsStringAtomically(text);
+    });
+    _sourceWrite = write.then((_) {}, onError: (_) {});
+    await write;
+    return path;
   }
 
   /// Only what the custom profile actually references is injected, so an
   /// app-level provider costs nothing in the profiles that never name it.
   Future<({Map<String, dynamic> proxies, Map<String, dynamic> rules})>
-  _resolveInjectedProviders(
-    SetupState setupState, {
-    required List<ProxyGroup> proxyGroups,
-    required List<Rule> rules,
-  }) async {
+  _resolveInjectedProviders(SetupState setupState) async {
     final usedProxyProviders = <String>{
-      for (final proxyGroup in proxyGroups) ...?proxyGroup.use,
+      for (final proxyGroup in setupState.proxyGroups) ...?proxyGroup.use,
     };
     final usedRuleProviders = <String>{
-      for (final rule in rules) ...rule.ruleSets,
+      for (final rule in setupState.rules) ...rule.ruleSets,
       if (setupState.profileType == ProfileType.custom)
         ...setupState.overrides.ruleSets,
     };
@@ -177,9 +156,7 @@ class _SetupProfileBuilder {
         continue;
       }
       final prepared = await clashProvidersAction.prepare(provider);
-      ruleProviders[prepared.label] = prepared.definition(
-        await prepared.corePath,
-      );
+      ruleProviders[prepared.label] = prepared.definition(await prepared.path);
     }
     return (proxies: proxies, rules: ruleProviders);
   }

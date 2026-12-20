@@ -97,7 +97,7 @@ class RouteState {
 }
 
 /// The route a probe answer was produced under: the Core's counters when it
-/// started, the host's when it was sent, and the connections it made.
+/// started and the host's when it was sent.
 @immutable
 class RouteStamp {
   const RouteStamp({
@@ -105,22 +105,12 @@ class RouteStamp {
     required this.routeVersion,
     required this.hostEpoch,
     required this.proxied,
-    this.hits = const [],
   });
 
   final int coreEpoch;
   final int routeVersion;
   final int hostEpoch;
   final bool proxied;
-  final List<RouteHit> hits;
-
-  RouteStamp verifiedAt(int routeVersion) => RouteStamp(
-    coreEpoch: coreEpoch,
-    routeVersion: routeVersion,
-    hostEpoch: hostEpoch,
-    proxied: proxied,
-    hits: hits,
-  );
 
   @override
   bool operator ==(Object other) =>
@@ -128,17 +118,10 @@ class RouteStamp {
       other.coreEpoch == coreEpoch &&
       other.routeVersion == routeVersion &&
       other.hostEpoch == hostEpoch &&
-      other.proxied == proxied &&
-      listEquals(other.hits, hits);
+      other.proxied == proxied;
 
   @override
-  int get hashCode => Object.hash(
-    coreEpoch,
-    routeVersion,
-    hostEpoch,
-    proxied,
-    Object.hashAll(hits),
-  );
+  int get hashCode => Object.hash(coreEpoch, routeVersion, hostEpoch, proxied);
 }
 
 @Riverpod(keepAlive: true)
@@ -163,8 +146,8 @@ class RouteTracker extends _$RouteTracker {
       _cancelRetry();
       unawaited(_feed?.cancel());
     });
-    final safeMode = ref.read(safeModeProvider);
-    if (safeMode) {
+    final developerBuild = ref.read(isDeveloperBuildProvider);
+    if (developerBuild) {
       ref.listen(isStartProvider, (_, _) => _scheduleSyncProxied());
       ref.listen(suspendProvider, (_, _) => _scheduleSyncProxied());
     }
@@ -183,10 +166,10 @@ class RouteTracker extends _$RouteTracker {
         _dropSync();
       }
     });
-    return RouteState(proxied: safeMode && _hostProxied);
+    return RouteState(proxied: developerBuild && _hostProxied);
   }
 
-  /// Followed only in safe mode, where the Core never starts its listeners.
+  /// Followed only in a Developer build, where the Core never starts its listeners.
   bool get _hostProxied =>
       ref.read(isStartProvider) && !ref.read(suspendProvider);
 
@@ -219,7 +202,7 @@ class RouteTracker extends _$RouteTracker {
     state = state.copyWith(
       coreEpoch: snapshot.coreEpoch,
       routeVersion: snapshot.routeVersion,
-      proxied: ref.read(safeModeProvider) ? null : snapshot.running,
+      proxied: ref.read(isDeveloperBuildProvider) ? null : snapshot.running,
       hostEpoch: state.synced ? state.hostEpoch : state.hostEpoch + 1,
       synced: true,
       live: true,

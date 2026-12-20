@@ -142,7 +142,7 @@ class _ThemeTextScaleItemState extends ConsumerState<ThemeTextScaleItem> {
       context,
     ).clamp(minTextScale, maxTextScale).toDouble();
     final scale = _draft ?? (textScale.enable ? textScale.scale : systemScale);
-    final percent = '${(scale * 100).round()}%';
+    final percent = scale.percentText;
     final level = context.raisedSurfaceLevel;
     final divisions = ((maxTextScale - minTextScale) / ThemeTextScaleItem._step)
         .round();
@@ -156,25 +156,20 @@ class _ThemeTextScaleItemState extends ConsumerState<ThemeTextScaleItem> {
           ),
           actions: [
             if (textScale.enable && textScale.scale != 1)
-              ThemeResetButton(
+              themeResetAction(
+                context,
                 onPressed: () => _update((state) => state.copyWith(scale: 1)),
               ),
           ],
         ),
         Padding(
           padding: context.listInsets.page(top: infoSectionContentGap),
+          // Bottom up, so the control paints over the card and its lens's
+          // shadow falls on it.
           child: Column(
+            verticalDirection: VerticalDirection.up,
             spacing: segmentedControlOverhangY,
             children: [
-              SegmentedControl<bool>(
-                segments: [
-                  (false, appLocalizations.followSystem),
-                  (true, appLocalizations.custom),
-                ],
-                value: textScale.enable,
-                onChanged: (value) =>
-                    _update((state) => state.copyWith(enable: value)),
-              ),
               Container(
                 padding: EdgeInsets.all(
                   context.listInsets.leading,
@@ -202,6 +197,15 @@ class _ThemeTextScaleItemState extends ConsumerState<ThemeTextScaleItem> {
                     ),
                   ],
                 ),
+              ),
+              SegmentedControl<bool>(
+                segments: [
+                  (false, appLocalizations.followSystem),
+                  (true, appLocalizations.custom),
+                ],
+                value: textScale.enable,
+                onChanged: (value) =>
+                    _update((state) => state.copyWith(enable: value)),
               ),
             ],
           ),

@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:collection/collection.dart';
+import 'package:fl_clash/core/error_message.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/ui/ui.dart';
@@ -12,12 +14,7 @@ import 'common/common.dart';
 import 'enum/enum.dart';
 import 'models/models.dart';
 
-typedef AppliedInputs = (
-  SetupState,
-  PatchClashConfig,
-  NetworkProps,
-  SetupParams,
-);
+typedef AppliedInputs = (SetupState, ConfigInputs, CoreOptions);
 
 sealed class AppliedConfig {
   const AppliedConfig();
@@ -32,13 +29,32 @@ final class AppliedFallback extends AppliedConfig {
   const AppliedFallback();
 }
 
+typedef ApplyKey = ({
+  String? digest,
+  Recipe recipe,
+  TailscaleInbound tailscaleInbound,
+  Map<String, Object?> host,
+  CoreOptions options,
+});
+
+/// The digest covers the config text only, so the rest of the key must match too.
+bool canSkipApply(AppliedConfig applied, ApplyKey next) => switch (applied) {
+  AppliedRunning(key: final last) =>
+    next.digest != null &&
+        next.digest == last.digest &&
+        next.recipe == last.recipe &&
+        next.tailscaleInbound == last.tailscaleInbound &&
+        const DeepCollectionEquality().equals(next.host, last.host) &&
+        next.options == last.options,
+  _ => false,
+};
+
 final class AppliedRunning extends AppliedConfig {
-  const AppliedRunning(this.md5, [this.built]);
+  const AppliedRunning(this.key, this.built, [this.via]);
 
-  final String md5;
-
-  /// Absent for a run taken over by its saved md5.
-  final ({ConfigCounts counts, AppliedInputs inputs})? built;
+  final ApplyKey key;
+  final String? via;
+  final ({ConfigCounts counts, AppliedInputs inputs}) built;
 }
 
 class GlobalState {
@@ -68,16 +84,15 @@ class GlobalState {
     return _instance!;
   }
 
-  String? get lastConfigMd5 => switch (appliedConfig) {
-    AppliedRunning(:final md5) => md5,
-    _ => null,
-  };
-
   ConfigCounts? get lastConfigCounts => switch (appliedConfig) {
-    AppliedRunning(:final built) => built?.counts,
-    AppliedFallback() => configCountsOf(const {}),
+    AppliedRunning(:final built) => built.counts,
+    AppliedFallback() => noConfigCounts,
     AppliedUnknown() => null,
   };
+
+  void addLog(Log log) {
+    container.read(logsProvider.notifier).add(log);
+  }
 
   String get ua => container
       .read(patchClashConfigProvider.select((state) => state.globalUa))
@@ -110,7 +125,6 @@ class GlobalState {
   Future<void> batchRun<T>(
     List<T> items,
     Future<void> Function(T item) task, {
-    required String Function(T item) label,
     required int concurrency,
     required LoadingTag? tag,
   }) async {
@@ -122,15 +136,17 @@ class GlobalState {
           pool.run(() async {
             try {
               await task(item);
-            } catch (e, s) {
+            } catch (e) {
+              final label = '#${index + 1}';
+              final message = userFacingErrorMessage(
+                e,
+                currentAppLocalizations,
+              );
               commonPrint.log(
-                '${label(item)} ===> ${compactError(e)}, $s',
+                '$label ===> $message',
                 logLevel: LogLevel.warning,
               );
-              failures[index] = UpdatingMessage(
-                label: label(item),
-                message: userFacingErrorMessage(e, currentAppLocalizations),
-              );
+              failures[index] = UpdatingMessage(label: label, message: message);
             }
           }),
       ]),

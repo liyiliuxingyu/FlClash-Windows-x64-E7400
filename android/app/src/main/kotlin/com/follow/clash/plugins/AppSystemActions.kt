@@ -7,6 +7,7 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.MediaStore
 import android.provider.Settings
@@ -18,6 +19,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import com.follow.clash.R
+import com.follow.clash.common.Components
 import com.follow.clash.common.QuickAction
 import com.follow.clash.common.quickIntent
 import com.follow.clash.common.shortcutId
@@ -89,10 +91,41 @@ internal class AppSystemActions(
         return intents.any(::startSettings)
     }
 
+    var bootRestoreEnabled: Boolean
+        get() = application.packageManager.getComponentEnabledSetting(Components.bootRestoreReceiver) ==
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        set(enabled) = application.packageManager.setComponentEnabledSetting(
+            Components.bootRestoreReceiver,
+            if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            },
+            PackageManager.DONT_KILL_APP,
+        )
+
     fun openAppSettings(): Boolean {
         val activity = currentActivity() ?: return false
         return try {
             val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = "package:${application.packageName}".toUri()
+            }
+            activity.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun canRequestPackageInstalls(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+            application.packageManager.canRequestPackageInstalls()
+
+    fun openInstallPermissionSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val activity = currentActivity() ?: return false
+        return try {
+            val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                 data = "package:${application.packageName}".toUri()
             }
             activity.startActivity(intent)

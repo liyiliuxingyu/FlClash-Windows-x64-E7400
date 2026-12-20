@@ -70,10 +70,41 @@ class MeshPeer {
   );
 }
 
+sealed class MeshLogin {
+  const MeshLogin();
+
+  factory MeshLogin.fromJson(JsonMap json) => switch (json['state']) {
+    'fetching' => const MeshLoginFetching(),
+    'ready' => MeshLoginReady(json['url'] as String),
+    'failed' => MeshLoginFailed(json['error'] as String),
+    _ => const MeshLoginIdle(),
+  };
+}
+
+final class MeshLoginIdle extends MeshLogin {
+  const MeshLoginIdle();
+}
+
+final class MeshLoginFetching extends MeshLogin {
+  const MeshLoginFetching();
+}
+
+final class MeshLoginReady extends MeshLogin {
+  const MeshLoginReady(this.url);
+
+  final String url;
+}
+
+final class MeshLoginFailed extends MeshLogin {
+  const MeshLoginFailed(this.error);
+
+  final String error;
+}
+
 @immutable
 class MeshStatus {
   final MeshState state;
-  final String loginUrl;
+  final MeshLogin login;
   final String error;
 
   /// The tailnet's name.
@@ -86,7 +117,7 @@ class MeshStatus {
 
   const MeshStatus({
     required this.state,
-    this.loginUrl = '',
+    this.login = const MeshLoginIdle(),
     this.error = '',
     this.name = '',
     this.own,
@@ -96,7 +127,7 @@ class MeshStatus {
 
   factory MeshStatus.fromJson(JsonMap json) => MeshStatus(
     state: MeshState.parse(json['state']),
-    loginUrl: json['loginUrl'] as String? ?? '',
+    login: MeshLogin.fromJson(_map(json['login'])),
     error: json['error'] as String? ?? '',
     name: json['name'] as String,
     own: switch (_optionalMap(json['own'])) {
@@ -107,9 +138,35 @@ class MeshStatus {
     peers: _list(json['peers'], MeshPeer.fromJson),
   );
 
-  int get onlineCount => peers.where((peer) => peer.online).length;
+  /// The `ComputedName` of Tailscale's `tailcfg.Node.InitDisplayNames`, which
+  /// its own clients show: a device shared in from another tailnet keeps its
+  /// full name.
+  String nameOf(MeshPeer peer) {
+    final dns = _trimDot(peer.dnsName);
+    if (dns.isEmpty) return peer.name;
+    final local = _trimDot(own?.dnsName ?? '');
+    if (local.isEmpty) return dns;
+    final dot = local.indexOf('.');
+    final suffix = '.${dot < 0 ? local : local.substring(dot + 1)}';
+    return dns.length > suffix.length && dns.endsWith(suffix)
+        ? dns.substring(0, dns.length - suffix.length)
+        : dns;
+  }
 
-  int get traffic => peers.fold(0, (total, peer) => total + peer.rx + peer.tx);
+  static String _trimDot(String name) =>
+      name.endsWith('.') ? name.substring(0, name.length - 1) : name;
+
+  String get loginUrl => switch (login) {
+    MeshLoginReady(:final url) => url,
+    _ => '',
+  };
+
+  String get loginError => switch (login) {
+    MeshLoginFailed(:final error) => error,
+    _ => '',
+  };
+
+  int get onlineCount => peers.where((peer) => peer.online).length;
 
   MeshPeer? get exitPeer =>
       peers.where((peer) => peer.id == exitNode).firstOrNull;

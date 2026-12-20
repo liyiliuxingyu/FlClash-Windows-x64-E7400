@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fl_clash/common/recipe.dart';
 import 'package:fl_clash/core/api/core_api.dart';
 import 'package:fl_clash/core/api/dto.dart';
 import 'package:fl_clash/core/api/rpc_core_api.dart';
@@ -10,9 +11,14 @@ import 'schema_core.dart';
 
 /// Methods of the schema this app never calls: the Kotlin service owns the
 /// first three, the next four serve the views of a dashboard on the external
-/// controller, and the app follows `proxy.watch` rather than ask for
-/// `proxy.groups`.
+/// controller, the app follows `proxy.watch` rather than ask for
+/// `proxy.groups`, a config is checked by `profile.preview` and then by
+/// applying it, rule sets load from their source, so none is compiled, and an exit node
+/// changes with the apply that carries it.
 const _notCalledByDart = {
+  'config.validate',
+  'config.compose',
+  'profile.inspect',
   'core.setPressure',
   'tun.start',
   'tun.stop',
@@ -22,7 +28,19 @@ const _notCalledByDart = {
   'provider.healthCheck',
   'proxy.states',
   'proxy.groups',
+  'ruleSet.compile',
+  'mesh.setExitNode',
 };
+
+/// Listed by a Core older than its removal and by none after it.
+const _retired = {'probe.routeStamps'};
+
+/// A Core older than outbound IP reuse never hands out a `route` to send back.
+final bool _takesReuse =
+    ((ApiSchema.load().resolve(const {r'$ref': r'#/$defs/OutboundIpParams'})
+                as Json)['properties']!
+            as Json)
+        .containsKey('reuse');
 
 typedef _Call = Future<Object?> Function(CoreApi api);
 
@@ -35,7 +53,11 @@ final Map<String, _Call> _calls = {
   'core.hello': (api) => (api as RpcCoreApi).client.ready(),
   'core.init': (api) => api.init(home: '/home', sdkInt: 34),
   'core.releaseMemory': (api) => api.releaseMemory(),
-  'core.stats': (api) => api.stats(),
+  'core.stats': (api) async {
+    await api.stats();
+    await api.stats(view: StatsView.summary);
+    return api.stats(view: StatsView.detail);
+  },
   'core.capabilities': (api) => api.capabilities(),
   'core.lastWarnings': (api) => api.lastWarnings(),
   'debug.crash': (api) => api.debugCrash(),
@@ -43,14 +65,17 @@ final Map<String, _Call> _calls = {
   'engine.start': (api) => api.startEngine(),
   'mesh.status': (api) => api.tailnetStatus(),
   'mesh.watch': (api) => _first(api.watchTailnet()),
-  'mesh.setExitNode': (api) => api.setExitNode('router'),
   'mesh.logout': (api) => api.logoutTailnet(),
+  'mesh.login': (api) => api.loginTailnet(),
   'mesh.ping': (api) =>
       api.pingPeer('100.64.0.1', timeout: const Duration(seconds: 5)),
   'engine.stop': (api) => api.stopEngine(),
   'config.apply': (api) => api.applyConfig(
-    profilePath: '/profile.yaml',
-    overlay: const {'rules': <Object?>[]},
+    profile: ComposeProfile(
+      const Recipe(source: '/profile.yaml', inbounds: false).withPatch([
+        const PatchEntry.prepend(['rules'], ['MATCH,DIRECT']),
+      ], hostEffects: false),
+    ),
     selection: const {'g': 'p'},
     options: const CoreOptionsArg(
       testUrl: 'http://t',
@@ -58,14 +83,18 @@ final Map<String, _Call> _calls = {
       delayTestTimeout: 3000,
       mitmCapture: true,
     ),
-    host: const {
-      'externalController': '127.0.0.1:9090',
-      'secret': 's',
-      'externalControllerCors': {
-        'allowOrigins': ['*'],
-        'allowPrivateNetwork': true,
-      },
-      'hostCredential': 'h:s',
+    host: const HostSettings(
+      externalController: '127.0.0.1:9090',
+      secret: 's',
+      externalControllerCors: ControllerCorsArg(
+        allowOrigins: ['*'],
+        allowPrivateNetwork: true,
+      ),
+      hostCredential: 'h:s',
+    ),
+    tailscaleInbound: const {
+      'tcp': [22],
+      'udp': [53],
     },
   ),
   'config.patch': (api) => api.patchConfig(
@@ -78,15 +107,17 @@ final Map<String, _Call> _calls = {
       logLevel: LogLevel.info,
       ipv6: true,
       tcpConcurrent: true,
-      externalController: '127.0.0.1:9090',
-      secret: 's',
-      externalControllerCors: ControllerCorsArg(
-        allowOrigins: ['*'],
-        allowPrivateNetwork: true,
+      host: HostSettings(
+        externalController: '127.0.0.1:9090',
+        secret: 's',
+        externalControllerCors: ControllerCorsArg(
+          allowOrigins: ['*'],
+          allowPrivateNetwork: true,
+        ),
+        hostCredential: 'h:s',
       ),
       unifiedDelay: true,
       authentication: ['u:p'],
-      hostCredential: 'h:s',
       geoAutoUpdate: true,
       geoUpdateInterval: 24,
       geoxUrl: {'geoip': 'http://g'},
@@ -94,14 +125,19 @@ final Map<String, _Call> _calls = {
     ),
   ),
   'config.general': (api) => api.general(),
-  'config.validate': (api) => api.validateConfig('/p.yaml'),
   'config.decrypt': (api) => api.decryptConfig('/p.yaml', 'key'),
-  'config.read': (api) => api.readConfig('/p.yaml'),
-  'profile.inspect': (api) => api.inspectProfile('/p.yaml'),
-  'profile.outbounds': (api) => api.profileOutbounds('/p.yaml'),
-  'profile.build': (api) => api.buildProfile('/p.yaml', const {'rules': []}),
+  'profile.preview': (api) async {
+    await api.previewProfile(const Recipe(source: '/p.yaml'));
+    return api.previewProfile(
+      const Recipe(source: '/p.yaml', script: '/s.js'),
+      document: true,
+    );
+  },
   'profile.clearEffect': (api) => api.clearEffect(1),
-  'proxy.watch': (api) => _first(api.watchProxies()),
+  'proxy.watch': (api) async =>
+      (await api.watchProxies().first.timeout(const Duration(seconds: 2))
+              as ProxiesReset)
+          .groups,
   'proxy.select': (api) => api.selectProxy('g', 'p'),
   'proxy.definition': (api) => api.proxyDefinition('p'),
   'delay.test': (api) => api.testDelay('p', url: 'http://u', timeout: 1000),
@@ -120,7 +156,7 @@ final Map<String, _Call> _calls = {
   'provider.sideLoad': (api) => api.sideLoadProvider('p', 'data'),
   'ruleSet.dump': (api) => api.dumpRuleSet('/p.yaml', outputFile: '/out'),
   'rule.list': (api) => api.ruleList(),
-  'ruleSet.compile': (api) => api.compileRuleSet('r', url: 'http://u'),
+  'ruleSet.inspect': (api) => api.inspectRuleSet('r', url: 'http://u'),
   'geo.update': (api) => api.updateGeo('geoip'),
   'traffic.watch': (api) => _first(
     api.watchTraffic(intervalMs: 1000, onlyProxy: true, changesOnly: true),
@@ -148,12 +184,10 @@ final Map<String, _Call> _calls = {
       .watchEvents(delays: true, state: true)
       .first
       .timeout(const Duration(seconds: 2)),
-  'route.check': (api) => api.checkRoutes([
-    [const RouteHitDto(host: 'h', proxy: 'p', exit: 'e')],
-  ], timeout: const Duration(seconds: 5)),
   'probe.outboundIp': (api) => api.outboundIp(
     'p',
     ['http://u'],
+    reuse: _takesReuse ? 'r' : null,
     timeout: 3000,
     guard: const Duration(seconds: 5),
   ),
@@ -214,7 +248,7 @@ void main() {
   test('every method of the schema is called by Dart or named as not', () {
     final names = schema.methods.map((method) => method['name']).toSet();
     expect(
-      names.difference({..._calls.keys, ..._notCalledByDart}),
+      names.difference({..._calls.keys, ..._notCalledByDart, ..._retired}),
       isEmpty,
       reason: 'a method the schema gained that Dart neither calls nor lists',
     );
@@ -237,6 +271,11 @@ void main() {
             adjust: coreFills(schema),
             check: (_, core) {
               expect(core.problems, isEmpty);
+              if (name == 'probe.outboundIp') {
+                final params = core.params[name]! as Json;
+                expect(params['reuse'], _takesReuse ? 'r' : null);
+                expect(params.containsKey('reuse'), _takesReuse);
+              }
               expect(
                 core.called,
                 contains(name),

@@ -30,7 +30,6 @@ void main() {
     when(() => lifecycle.crashEvents).thenAnswer((_) => crashes.stream);
     when(() => lifecycle.start()).thenAnswer((_) async => result);
     when(() => lifecycle.restart()).thenAnswer((_) async => result);
-    when(() => lifecycle.stop()).thenAnswer((_) async => result);
     when(() => lifecycle.close()).thenAnswer((_) async => result);
     service = CoreService.forTesting(lifecycle: lifecycle, api: api);
   });
@@ -49,24 +48,11 @@ void main() {
     () async {
       expect(await service.start(), same(result));
       expect(await service.restart(), same(result));
-      expect(await service.stop(), same(result));
 
       verify(() => lifecycle.start()).called(1);
       verify(() => lifecycle.restart()).called(1);
-      verify(() => lifecycle.stop()).called(1);
     },
   );
-
-  test('opens and closes the Core listeners through the API', () async {
-    when(() => api.startEngine()).thenAnswer((_) async {});
-    when(() => api.stopEngine()).thenAnswer((_) async {});
-
-    await service.startListener();
-    await service.stopListener();
-
-    verify(() => api.startEngine()).called(1);
-    verify(() => api.stopEngine()).called(1);
-  });
 
   test('reports a lost session in words, with the cause it has', () async {
     final messages = <String>[];
@@ -78,7 +64,7 @@ void main() {
 
     crashes.add(
       const DesktopCoreFailure(
-        code: 'unexpected_disconnect',
+        code: 'transport_failed',
         phase: DesktopCorePhase.running,
         revision: 2,
         cause: 'pipe closed',
@@ -99,16 +85,16 @@ void main() {
     await subscription.cancel();
 
     expect(messages, [
-      'The app lost its connection to the core: pipe closed',
-      'The app lost its connection to the core',
+      'The app lost its connection to the core: pipe closed [transport_failed]',
+      'The app lost its connection to the core [unexpected_disconnect]',
     ]);
     expect(
       logs.last,
       allOf(
         contains('unexpected_disconnect'),
+        contains('sessionId: session-token'),
         contains('pid: 4242'),
         contains('generation: 7'),
-        isNot(contains('session-token')),
       ),
     );
   });

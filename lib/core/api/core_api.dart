@@ -1,9 +1,37 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
+import 'package:fl_clash/common/recipe.dart';
 import 'package:fl_clash/enum/enum.dart';
 
 import 'dto.dart';
+
+sealed class ApplyProfile {
+  const ApplyProfile();
+
+  (String, JsonMap) get source;
+}
+
+/// The profile [recipe] makes; one that makes nothing loadable leaves the
+/// built-in default, reported as rejected with why.
+final class ComposeProfile extends ApplyProfile {
+  final Recipe recipe;
+
+  const ComposeProfile(this.recipe);
+
+  @override
+  (String, JsonMap) get source => ('compose', {'compose': recipe.toJson()});
+}
+
+/// The built-in default, for a profile the app could not build.
+final class FallbackProfile extends ApplyProfile {
+  final String reason;
+
+  const FallbackProfile(this.reason);
+
+  @override
+  (String, JsonMap) get source => ('fallback', {'reason': reason});
+}
 
 /// The options `config.apply` and `config.patch` carry to the Core.
 final class CoreOptionsArg {
@@ -56,6 +84,28 @@ final class ControllerCorsArg {
   };
 }
 
+/// What a host-driven Core takes only from its host, never from a profile.
+final class HostSettings {
+  final String externalController;
+  final String secret;
+  final ControllerCorsArg externalControllerCors;
+  final String hostCredential;
+
+  const HostSettings({
+    required this.externalController,
+    required this.secret,
+    required this.externalControllerCors,
+    required this.hostCredential,
+  });
+
+  JsonMap toJson() => {
+    'externalController': externalController,
+    'secret': secret,
+    'externalControllerCors': externalControllerCors.toJson(),
+    'hostCredential': hostCredential,
+  };
+}
+
 /// A field left null keeps the value in force.
 final class ConfigPatch {
   final TunPatchArg? tun;
@@ -66,12 +116,9 @@ final class ConfigPatch {
   final LogLevel? logLevel;
   final bool? ipv6;
   final bool? tcpConcurrent;
-  final String? externalController;
-  final String? secret;
-  final ControllerCorsArg? externalControllerCors;
+  final HostSettings? host;
   final bool? unifiedDelay;
   final List<String>? authentication;
-  final String? hostCredential;
   final bool? geoAutoUpdate;
   final int? geoUpdateInterval;
   final Map<String, String>? geoxUrl;
@@ -86,12 +133,9 @@ final class ConfigPatch {
     this.logLevel,
     this.ipv6,
     this.tcpConcurrent,
-    this.externalController,
-    this.secret,
-    this.externalControllerCors,
+    this.host,
     this.unifiedDelay,
     this.authentication,
-    this.hostCredential,
     this.geoAutoUpdate,
     this.geoUpdateInterval,
     this.geoxUrl,
@@ -107,12 +151,9 @@ final class ConfigPatch {
     'logLevel': ?logLevel?.name,
     'ipv6': ?ipv6,
     'tcpConcurrent': ?tcpConcurrent,
-    'externalController': ?externalController,
-    'secret': ?secret,
-    'externalControllerCors': ?externalControllerCors?.toJson(),
+    ...?host?.toJson(),
     'unifiedDelay': ?unifiedDelay,
     'authentication': ?authentication,
-    'hostCredential': ?hostCredential,
     'geoAutoUpdate': ?geoAutoUpdate,
     'geoUpdateInterval': ?geoUpdateInterval,
     if (geoxUrl != null && geoxUrl!.isNotEmpty) 'geoxUrl': geoxUrl,
@@ -149,10 +190,12 @@ sealed class ProxyUpdate {
   const ProxyUpdate();
 }
 
-final class ProxiesReset extends ProxyUpdate {
-  final ProxyGroupsDto groups;
+/// The whole listing, on subscribing and after a resync. One from the Core
+/// decodes when [groups] is first read, which is left to the proxy worker.
+abstract base class ProxiesReset extends ProxyUpdate {
+  const ProxiesReset();
 
-  const ProxiesReset(this.groups);
+  ProxyGroupsDto get groups;
 }
 
 final class ProxiesChanged extends ProxyUpdate {
@@ -174,7 +217,7 @@ abstract interface class CoreApi {
 
   Future<void> releaseMemory();
 
-  Future<CoreStats> stats();
+  Future<CoreStats> stats({StatsView? view});
 
   Future<CapabilitiesInfo> capabilities();
 
@@ -192,10 +235,10 @@ abstract interface class CoreApi {
 
   Stream<MeshStatus> watchTailnet();
 
-  /// A peer's address or name, or empty for none.
-  Future<void> setExitNode(String exitNode);
-
   Future<void> logoutTailnet();
+
+  /// Asks for a new login link, which arrives through [watchTailnet].
+  Future<void> loginTailnet();
 
   Future<MeshPingResult> pingPeer(String addr, {required Duration timeout});
 
@@ -203,15 +246,13 @@ abstract interface class CoreApi {
 
   Future<void> stopEngine();
 
-  /// A null [profilePath] applies the config.yaml already in the home directory.
-  /// A null [host] keeps the host settings in force; [hostSettingsOf] makes one.
   /// With [generation], the apply is for that connection only.
-  Future<List<WarningInfo>> applyConfig({
-    String? profilePath,
-    JsonMap? overlay,
-    Map<String, String> selection = const {},
+  Future<ConfigApplyResult> applyConfig({
+    required ApplyProfile profile,
+    required Map<String, String> selection,
     required CoreOptionsArg options,
-    JsonMap? host,
+    required HostSettings host,
+    required JsonMap tailscaleInbound,
     int? generation,
   });
 
@@ -221,25 +262,13 @@ abstract interface class CoreApi {
 
   Future<GeneralStateDto> general();
 
-  Future<List<IssueInfo>> validateConfig(String profilePath);
-
   Future<TextOutput> decryptConfig(
     String profilePath,
     String key, {
     String? outputFile,
   });
 
-  Future<ConfigReadOutput> readConfig(String profilePath, {String? outputFile});
-
-  Future<ProfileInspect> inspectProfile(String profilePath);
-
-  Future<ProfileOutbounds> profileOutbounds(String profilePath);
-
-  Future<TextOutput> buildProfile(
-    String profilePath,
-    JsonMap overlay, {
-    String? outputFile,
-  });
+  Future<ProfilePreview> previewProfile(Recipe recipe, {bool document = false});
 
   Future<void> clearEffect(int profileId);
 
@@ -278,7 +307,7 @@ abstract interface class CoreApi {
 
   Future<Object?> ruleList();
 
-  Future<RuleSetInfoDto> compileRuleSet(String name, {String? url});
+  Future<RuleSetInfoDto> inspectRuleSet(String name, {String? url});
 
   Future<void> updateGeo(String kind);
 
@@ -333,14 +362,10 @@ abstract interface class CoreApi {
     bool state = false,
   });
 
-  Future<RouteCheckResult> checkRoutes(
-    List<List<RouteHitDto>> routes, {
-    Duration? timeout,
-  });
-
   Future<OutboundIp> outboundIp(
     String proxy,
     List<String> urls, {
+    String? reuse,
     required int timeout,
     Duration? guard,
   });
