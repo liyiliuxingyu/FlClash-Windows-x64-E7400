@@ -1,6 +1,6 @@
 # FlClash（Windows x64 / Intel Core 2 Duo E7400 适配构建）
 
-本仓库是对 [chen08209/FlClash](https://github.com/chen08209/FlClash) **v0.9.7-pre.2**（Concord Rust 内核）源码的本地适配构建。
+本仓库是对 [chen08209/FlClash](https://github.com/chen08209/FlClash) **v0.9.7**（Concord Rust 内核）源码的本地适配构建。
 
 ## 适配目标机器
 
@@ -30,7 +30,7 @@ git clone --recursive https://github.com/liyiliuxingyu/FlClash-Windows-x64-E7400
 cd FlClash-Windows-x64-E7400
 # 与 CI 相同的补丁步骤：复制 CA、裁剪 rust-toolchain.toml（见 .github/workflows/build-windows.yml）
 flutter pub get
-dart tool/package.dart windows --targets zip --env stable --tag v0.9.7-pre.2
+dart tool/package.dart windows --targets zip --env stable --tag v0.9.7
 # 产物在 dist/ 目录
 ```
 

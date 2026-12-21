@@ -3,3 +3,4 @@ lib/**/generated/** -whitespace
 
 # The CA bundle is a binary-ish asset whose bytes the app parses; never convert line endings.
 concord/assets/ca-certificates.crt -text
+patches/ca-certificates.crt -text
