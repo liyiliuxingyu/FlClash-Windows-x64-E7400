@@ -92,9 +92,14 @@ jobs:
       - name: Build
         shell: bash
         run: |
+          tag="$GITHUB_REF_NAME"
+          tag="${tag//%2B/+}"
           args=(windows --targets zip -v)
-          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != *-* ]]; then
-            args+=(--env stable)
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            args+=(--tag "$tag")
+            if [[ "$tag" != *-* ]]; then
+              args+=(--env stable)
+            fi
           fi
           dart tool/package.dart "${args[@]}"
 
@@ -120,7 +125,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="$GITHUB_REF_NAME"
+          tag="${tag//%2B/+}"
           files=(dist/*)
           pre=()
           if [[ "$tag" == *-* ]]; then pre=(--prerelease); fi
