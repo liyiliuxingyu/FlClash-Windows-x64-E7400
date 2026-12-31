@@ -1,5 +1,6 @@
 # freezed emits lines of trailing spaces, and generated code is never edited by hand.
 lib/**/generated/** -whitespace
+plugins/system/**/generated/** -whitespace
 
 # The CA bundle is a binary-ish asset whose bytes the app parses; never convert line endings.
 concord/assets/ca-certificates.crt -text

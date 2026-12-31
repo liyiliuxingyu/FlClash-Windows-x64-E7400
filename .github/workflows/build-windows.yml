@@ -17,8 +17,12 @@ jobs:
   build:
     name: FlClash portable zip
     runs-on: windows-2022
-    timeout-minutes: 240
+    timeout-minutes: 300
     steps:
+      - name: Enable git long paths
+        shell: pwsh
+        run: git config --global core.longpaths true
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -30,7 +34,7 @@ jobs:
         run: |
           cp patches/ca-certificates.crt concord/assets/ca-certificates.crt
           printf '[toolchain]\nchannel = "1.100.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > concord/rust-toolchain.toml
-          printf '[toolchain]\nchannel = "1.99.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > plugins/native/rust/rust-toolchain.toml
+          printf '[toolchain]\nchannel = "1.100.0"\nprofile = "minimal"\ntargets = ["x86_64-pc-windows-msvc"]\n' > plugins/bridge/rust/rust-toolchain.toml
           grep -n 'set_impeller_switch' windows/runner/main.cpp
 
       - name: Setup Go
@@ -62,12 +66,14 @@ jobs:
       - name: Set pubspec version from tag
         shell: bash
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            version="${GITHUB_REF_NAME#v}"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            name="${GITHUB_REF_NAME#v}"
+            name="${name%%-*}"
           else
-            version="0.9.7"
+            name="0.9.8"
           fi
-          sed -i "s/^version: .*/version: ${version}+$(date -u +%Y%m%d)/" pubspec.yaml
+          build="$(date -u +%Y%m%d%H)"
+          sed -i "s/^version: .*/version: ${name}+${build}/" pubspec.yaml
           grep '^version:' pubspec.yaml
 
       - name: Toolchain diagnostics
@@ -75,9 +81,7 @@ jobs:
         run: |
           rustup show
           cargo --version
-          rustc --version
           go version
-          go env GOPROXY GOMODCACHE GOFLAGS
           gcc --version | Select-Object -First 1
           & "C:\Program Files\NASM\nasm.exe" -v
           cmake --version | Select-Object -First 1
@@ -86,7 +90,13 @@ jobs:
         run: flutter pub get
 
       - name: Build
-        run: dart tool/package.dart windows --targets zip --env stable -v
+        shell: bash
+        run: |
+          args=(windows --targets zip -v)
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != *-* ]]; then
+            args+=(--env stable)
+          fi
+          dart tool/package.dart "${args[@]}"
 
       - name: Dump hook logs on failure
         if: failure()
